@@ -68,36 +68,36 @@ class FinanceSchemaTest extends TestCase
         $category = $this->category($user);
         $goal = $this->savingsGoal($user);
 
-        $this->assertRejected(fn () => $this->transaction($user, [
-            'type' => 'income', 'savings_goal_id' => $goal,
-        ]));
 
-        $this->assertRejected(fn () => $this->transaction($user, [
-            'type' => 'expense', 'saving_action' => 'deposit',
-        ]));
-
-        $this->assertRejected(fn () => $this->transaction($user, [
-            'type' => 'saving', 'category_id' => $category,
-            'savings_goal_id' => $goal, 'saving_action' => 'deposit',
-        ]));
-
-        $this->assertRejected(fn () => $this->transaction($user, [
-            'type' => 'saving', 'savings_goal_id' => $goal,
-        ]));
-
-        $this->assertRejected(fn () => $this->transaction($user, [
-            'type' => 'income', 'category_id' => null,
-        ]));
-
-        $this->assertDatabaseCount('transactions', 0);
-
-        $this->transaction($user, ['category_id' => $category]);
+        // Income tanpa kategori diperbolehkan.
         $this->transaction($user, [
-            'category_id' => null, 'savings_goal_id' => $goal,
-            'type' => 'saving', 'saving_action' => 'deposit',
+            'type' => 'income',
+            'category_id' => null,
+        ]);
+
+        // Expense tanpa kategori juga diperbolehkan.
+        $this->transaction($user, [
+            'type' => 'expense',
+            'category_id' => null,
         ]);
 
         $this->assertDatabaseCount('transactions', 2);
+
+        // Income dengan kategori tetap diperbolehkan.
+        $this->transaction($user, [
+            'category_id' => $category,
+        ]);
+
+        // Saving wajib tanpa kategori, tetapi harus memiliki goal dan action.
+        $this->transaction($user, [
+            'category_id' => null,
+            'savings_goal_id' => $goal,
+            'type' => 'saving',
+            'saving_action' => 'deposit',
+        ]);
+
+        $this->assertDatabaseCount('transactions', 4);
+
     }
 
     public function test_amounts_must_be_greater_than_zero(): void

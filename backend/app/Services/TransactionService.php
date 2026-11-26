@@ -211,7 +211,7 @@ class TransactionService
     {
         $data = Validator::make($data, [
             'type' => ['required', 'in:income,expense,saving'],
-            'category_id' => ['nullable', 'integer'],
+            'category_id' => ['nullable', 'integer', 'min:1'],
             'savings_goal_id' => ['nullable', 'integer'],
             'saving_action' => ['nullable', 'in:deposit,withdrawal'],
             'amount' => ['required', 'integer', 'min:1', 'max:'.self::MAX_AMOUNT],
@@ -239,7 +239,7 @@ class TransactionService
                     'category_id' => 'A savings transaction must not have a category.',
                 ]);
             }
-         } else {
+                } else {
             if (! empty($data['savings_goal_id']) || ! empty($data['saving_action'])) {
                 throw ValidationException::withMessages([
                     'savings_goal_id' => 'Income and expense transactions must not have a savings goal or action.',
