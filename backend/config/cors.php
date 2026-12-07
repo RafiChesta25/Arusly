@@ -3,26 +3,27 @@
 return [
 
     'paths' => [
-        'api/*',
-        'sanctum/csrf-cookie',
-    ],
+    'api/*',
+    'sanctum/csrf-cookie',
+],
 
-    'allowed_methods' => ['*'],
+'allowed_methods' => ['*'],
 
-   'allowed_origins' => [
+'allowed_origins' => [
     'http://localhost:5173',
     'http://127.0.0.1:5173',
     'http://192.168.1.9:5173',
-    'https://Arusly.up.railway.app',
+    'https://arusly.up.railway.app',
 ],
 
-    'allowed_origins_patterns' => [],
+'allowed_origins_patterns' => [],
 
-    'allowed_headers' => ['*'],
-    'exposed_headers' => [],
+'allowed_headers' => ['*'],
 
-    'max_age' => 0,
+'exposed_headers' => [],
 
-    'supports_credentials' => true,
+'max_age' => 0,
+
+'supports_credentials' => true,
 
 ];
