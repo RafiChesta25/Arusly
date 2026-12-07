@@ -39,37 +39,37 @@ class AnalysisService
         // The comparison period has the same number of calendar days.
         $periodDays = (int) $from->diffInDays($to) + 1;
 
-       $hasCustomPeriod = isset(
-    $filters['start_date'],
-    $filters['end_date']
-);
+        $hasCustomPeriod = isset(
+            $filters['start_date'],
+            $filters['end_date']
+        );
 
-if ($hasCustomPeriod) {
-    $from = CarbonImmutable::createFromFormat(
-        '!Y-m-d',
-        $filters['start_date'],
-        self::TZ
-    );
+        if ($hasCustomPeriod) {
+            $from = CarbonImmutable::createFromFormat(
+                '!Y-m-d',
+                $filters['start_date'],
+                self::TZ
+            );
 
-    $to = CarbonImmutable::createFromFormat(
-        '!Y-m-d',
-        $filters['end_date'],
-        self::TZ
-    );
-} else {
-    $from = $today->startOfMonth();
-    $to = $today;
-}
+            $to = CarbonImmutable::createFromFormat(
+                '!Y-m-d',
+                $filters['end_date'],
+                self::TZ
+            );
+        } else {
+            $from = $today->startOfMonth();
+            $to = $today;
+        }
 
-$periodDays = (int) $from->diffInDays($to) + 1;
+        $periodDays = (int) $from->diffInDays($to) + 1;
 
-if ($hasCustomPeriod) {
-    $previousTo = $from->subDay();
-    $previousFrom = $previousTo->subDays($periodDays - 1);
-} else {
-    $previousFrom = $from->subMonthNoOverflow();
-    $previousTo = $to->subMonthNoOverflow();
-}
+        if ($hasCustomPeriod) {
+            $previousTo = $from->subDay();
+            $previousFrom = $previousTo->subDays($periodDays - 1);
+        } else {
+            $previousFrom = $from->subMonthNoOverflow();
+            $previousTo = $to->subMonthNoOverflow();
+        }
 
         $currentTotals = $this->totals($user, $from, $to);
         $previousTotals = $this->totals(
@@ -209,7 +209,7 @@ if ($hasCustomPeriod) {
         CarbonImmutable $to
     ): array {
         $rows = DB::table('transactions')
-            ->join('categories', function ($join) {
+            ->leftJoin('categories', function ($join) {
                 $join->on(
                     'categories.id',
                     '=',
@@ -222,21 +222,30 @@ if ($hasCustomPeriod) {
             })
             ->where('transactions.user_id', $user->id)
             ->where('transactions.type', 'expense')
-            ->where('transactions.transaction_date', '>=', $from->toDateString())
-            ->where('transactions.transaction_date', '<', $to->addDay()->toDateString())
+            ->where(
+                'transactions.transaction_date',
+                '>=',
+                $from->toDateString()
+            )
+            ->where(
+                'transactions.transaction_date',
+                '<',
+                $to->addDay()->toDateString()
+            )
             ->groupBy(
                 'categories.id',
                 'categories.name',
                 'categories.icon'
             )
             ->orderByDesc('amount')
+            ->orderBy('categories.id')
             ->selectRaw(<<<'SQL'
-                categories.id AS category_id,
-                categories.name AS name,
-                categories.icon AS icon,
-                SUM(CAST(transactions.amount AS DECIMAL(20, 0))) AS amount,
-                COUNT(*) AS transaction_count
-                SQL)
+            categories.id AS category_id,
+            COALESCE(categories.name, 'Tanpa Kategori') AS name,
+            categories.icon AS icon,
+            SUM(CAST(transactions.amount AS DECIMAL(20, 0))) AS amount,
+            COUNT(*) AS transaction_count
+            SQL)
             ->get();
 
         $total = (int) $rows->sum(
@@ -250,7 +259,9 @@ if ($hasCustomPeriod) {
                 $amount = (int) $row->amount;
 
                 return [
-                    'category_id' => (int) $row->category_id,
+                    'category_id' => $row->category_id === null
+                        ? null
+                        : (int) $row->category_id,
                     'name' => $row->name,
                     'icon' => $row->icon,
                     'amount' => (string) $amount,
@@ -357,7 +368,9 @@ if ($hasCustomPeriod) {
 
             if ($best === null || $change > $best['change_amount']) {
                 $best = [
-                    'category_id' => $categoryId,
+                    'category_id' => $categoryId === 'uncategorized'
+                    ? null
+                    : (int) $categoryId,
                     'name' => $category['name'],
                     'current_amount' => $category['amount'],
                     'previous_amount' => $previousAmount,
@@ -401,13 +414,16 @@ if ($hasCustomPeriod) {
      *
      * @return array<int, array{name: string, amount: int}>
      */
+    /**
+     * @return array<int|string, array{name: string, amount: int}>
+     */
     private function expenseByCategory(
         User $user,
         CarbonImmutable $from,
         CarbonImmutable $to
     ): array {
         return DB::table('transactions')
-            ->join('categories', function ($join) {
+            ->leftJoin('categories', function ($join) {
                 $join->on(
                     'categories.id',
                     '=',
@@ -420,21 +436,39 @@ if ($hasCustomPeriod) {
             })
             ->where('transactions.user_id', $user->id)
             ->where('transactions.type', 'expense')
-            ->where('transactions.transaction_date', '>=', $from->toDateString())
-            ->where('transactions.transaction_date', '<', $to->addDay()->toDateString())
-            ->groupBy('categories.id', 'categories.name')
+            ->where(
+                'transactions.transaction_date',
+                '>=',
+                $from->toDateString()
+            )
+            ->where(
+                'transactions.transaction_date',
+                '<',
+                $to->addDay()->toDateString()
+            )
+            ->groupBy(
+                'categories.id',
+                'categories.name'
+            )
+            ->orderBy('categories.id')
             ->selectRaw(<<<'SQL'
-                categories.id AS category_id,
-                categories.name AS name,
-                SUM(CAST(transactions.amount AS DECIMAL(20, 0))) AS amount
-                SQL)
+            categories.id AS category_id,
+            COALESCE(categories.name, 'Tanpa Kategori') AS name,
+            SUM(CAST(transactions.amount AS DECIMAL(20, 0))) AS amount
+            SQL)
             ->get()
-            ->mapWithKeys(fn ($row) => [
-                (int) $row->category_id => [
-                    'name' => $row->name,
-                    'amount' => (int) $row->amount,
-                ],
-            ])
+            ->mapWithKeys(function ($row) {
+                $key = $row->category_id === null
+                    ? 'uncategorized'
+                    : (int) $row->category_id;
+
+                return [
+                    $key => [
+                        'name' => $row->name,
+                        'amount' => (int) $row->amount,
+                    ],
+                ];
+            })
             ->all();
     }
 

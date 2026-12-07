@@ -4,11 +4,11 @@ namespace Tests\Feature\Finance;
 
 use App\Models\Budget;
 use App\Models\Category;
+use App\Models\Transaction;
 use App\Models\User;
 use App\Services\BudgetService;
-use Illuminate\Foundation\Testing\RefreshDatabase;
-use App\Models\Transaction;
 use App\Services\TransactionService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 class BudgetApiTest extends TestCase
@@ -209,7 +209,7 @@ class BudgetApiTest extends TestCase
         ]);
     }
 
-        private function category(
+    private function category(
         User $user,
         string $name = 'Food',
         string $type = 'expense'
@@ -224,7 +224,7 @@ class BudgetApiTest extends TestCase
         return $category;
     }
 
-        private function createTransaction(
+    private function createTransaction(
         User $user,
         Category $category,
         string $type,
@@ -251,19 +251,19 @@ class BudgetApiTest extends TestCase
     }
 
     // TAMBAHKAN DI SINI
-private function createUncategorizedExpense(
-    User $user,
-    int $amount,
-    string $date
-): Transaction {
-    return app(TransactionService::class)->create($user, [
-        'type' => 'expense',
-        'category_id' => null,
-        'amount' => $amount,
-        'transaction_date' => $date,
-        'description' => 'Uncategorized expense',
-    ]);
-}
+    private function createUncategorizedExpense(
+        User $user,
+        int $amount,
+        string $date
+    ): Transaction {
+        return app(TransactionService::class)->create($user, [
+            'type' => 'expense',
+            'category_id' => null,
+            'amount' => $amount,
+            'transaction_date' => $date,
+            'description' => 'Uncategorized expense',
+        ]);
+    }
 
     private function payload(array $overrides = []): array
     {
@@ -276,212 +276,298 @@ private function createUncategorizedExpense(
         ], $overrides);
     }
 
+    public function test_overall_budget_usage_counts_all_expenses_in_its_period(): void
+    {
+        $user = $this->user();
+        $other = $this->user('other@example.com');
 
+        $today = now('Asia/Jakarta')->startOfDay();
+        $periodStart = $today->copy()->startOfMonth()->toDateString();
+        $periodEnd = $today->copy()->endOfMonth()->toDateString();
+        $outsidePeriod = $today->copy()->startOfMonth()->subDay()->toDateString();
 
-public function test_overall_budget_usage_counts_all_expenses_in_its_period(): void
-{
-    $user = $this->user();
-    $other = $this->user('other@example.com');
+        $food = $this->category($user, 'Food');
+        $transport = $this->category($user, 'Transport');
+        $salary = $this->category($user, 'Salary', 'income');
+        $otherFood = $this->category($other, 'Food');
 
-    $today = now('Asia/Jakarta')->startOfDay();
-    $periodStart = $today->copy()->startOfMonth()->toDateString();
-    $periodEnd = $today->copy()->endOfMonth()->toDateString();
-    $outsidePeriod = $today->copy()->startOfMonth()->subDay()->toDateString();
+        // Pengeluaran pada awal periode.
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            30000,
+            $periodStart
+        );
 
-    $food = $this->category($user, 'Food');
-    $transport = $this->category($user, 'Transport');
-    $salary = $this->category($user, 'Salary', 'income');
-    $otherFood = $this->category($other, 'Food');
+        // Pengeluaran pada hari ini.
+        $this->createTransaction(
+            $user,
+            $transport,
+            'expense',
+            20000,
+            $today->toDateString()
+        );
 
-    // Pengeluaran pada awal periode.
-    $this->createTransaction(
-        $user,
-        $food,
-        'expense',
-        30000,
-        $periodStart
-    );
+        // Pengeluaran sebelum periode anggaran.
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            90000,
+            $outsidePeriod
+        );
 
-    // Pengeluaran pada hari ini.
-    $this->createTransaction(
-        $user,
-        $transport,
-        'expense',
-        20000,
-        $today->toDateString()
-    );
+        // Pemasukan tidak boleh dihitung.
+        $this->createTransaction(
+            $user,
+            $salary,
+            'income',
+            100000,
+            $today->toDateString()
+        );
 
-    // Pengeluaran sebelum periode anggaran.
-    $this->createTransaction(
-        $user,
-        $food,
-        'expense',
-        90000,
-        $outsidePeriod
-    );
+        // Transaksi pengguna lain tidak boleh dihitung.
+        $this->createTransaction(
+            $other,
+            $otherFood,
+            'expense',
+            70000,
+            $today->toDateString()
+        );
 
-    // Pemasukan tidak boleh dihitung.
-    $this->createTransaction(
-        $user,
-        $salary,
-        'income',
-        100000,
-        $today->toDateString()
-    );
+        $budget = $this->createBudget($user, [
+            'period_start' => $periodStart,
+            'period_end' => $periodEnd,
+        ]);
 
-    // Transaksi pengguna lain tidak boleh dihitung.
-    $this->createTransaction(
-        $other,
-        $otherFood,
-        'expense',
-        70000,
-        $today->toDateString()
-    );
+        $this->actingAs($user)
+            ->getJson('/api/budgets')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $budget->id)
+            ->assertJsonPath('data.0.spent_amount', '50000')
+            ->assertJsonPath('data.0.remaining_amount', '50000')
+            ->assertJsonPath('data.0.usage_percentage', 50)
+            ->assertJsonPath('data.0.transaction_count', 2);
+    }
 
-    $budget = $this->createBudget($user, [
-        'period_start' => $periodStart,
-        'period_end' => $periodEnd,
-    ]);
+    public function test_expense_on_period_end_is_counted_in_budget_usage(): void
+    {
+        $user = $this->user();
+        $food = $this->category($user, 'Food');
 
-    $this->actingAs($user)
-        ->getJson('/api/budgets')
-        ->assertOk()
-        ->assertJsonPath('data.0.id', $budget->id)
-        ->assertJsonPath('data.0.spent_amount', '50000')
-        ->assertJsonPath('data.0.remaining_amount', '50000')
-        ->assertJsonPath('data.0.usage_percentage', 50)
-        ->assertJsonPath('data.0.transaction_count', 2);
-}
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            15000,
+            '2026-11-30'
+        );
 
+        $budget = $this->createBudget($user, [
+            'period_start' => '2026-11-01',
+            'period_end' => '2026-11-30',
+        ]);
 
-public function test_category_budget_usage_only_counts_its_own_category(): void
-{
-    $user = $this->user();
+        $this->actingAs($user)
+            ->getJson("/api/budgets/{$budget->id}")
+            ->assertOk()
+            ->assertJsonPath('data.spent_amount', '15000')
+            ->assertJsonPath('data.transaction_count', 1);
+    }
 
-    $food = $this->category($user, 'Food');
-    $transport = $this->category($user, 'Transport');
+    public function test_category_budget_usage_only_counts_its_own_category(): void
+    {
+        $user = $this->user();
 
-    $this->createTransaction(
-        $user,
-        $food,
-        'expense',
-        30000,
-        '2026-11-05'
-    );
+        $food = $this->category($user, 'Food');
+        $transport = $this->category($user, 'Transport');
 
-    $this->createTransaction(
-        $user,
-        $food,
-        'expense',
-        20000,
-        '2026-11-20'
-    );
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            30000,
+            '2026-11-05'
+        );
 
-    // Different category must not be counted.
-    $this->createTransaction(
-        $user,
-        $transport,
-        'expense',
-        80000,
-        '2026-11-15'
-    );
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            20000,
+            '2026-11-20'
+        );
 
-    $budget = $this->createBudget($user, [
-        'scope' => 'category',
-        'category_id' => $food->id,
-        'name' => 'Food Budget',
-    ]);
+        // Different category must not be counted.
+        $this->createTransaction(
+            $user,
+            $transport,
+            'expense',
+            80000,
+            '2026-11-15'
+        );
 
-    $this->actingAs($user)
-        ->getJson("/api/budgets/{$budget->id}")
-        ->assertOk()
-        ->assertJsonPath('data.spent_amount', '50000')
-        ->assertJsonPath('data.remaining_amount', '50000')
-        ->assertJsonPath('data.usage_percentage', 50)
-        ->assertJsonPath('data.transaction_count', 2);
-}
+        $budget = $this->createBudget($user, [
+            'scope' => 'category',
+            'category_id' => $food->id,
+            'name' => 'Food Budget',
+        ]);
 
-public function test_budget_usage_can_exceed_one_hundred_percent(): void
-{
-    $user = $this->user();
-    $food = $this->category($user, 'Food');
+        $this->actingAs($user)
+            ->getJson("/api/budgets/{$budget->id}")
+            ->assertOk()
+            ->assertJsonPath('data.spent_amount', '50000')
+            ->assertJsonPath('data.remaining_amount', '50000')
+            ->assertJsonPath('data.usage_percentage', 50)
+            ->assertJsonPath('data.transaction_count', 2);
+    }
 
-    $this->createTransaction(
-        $user,
-        $food,
-        'expense',
-        75000,
-        '2026-11-15'
-    );
+    public function test_budget_usage_can_exceed_one_hundred_percent(): void
+    {
+        $user = $this->user();
+        $food = $this->category($user, 'Food');
 
-    $budget = $this->createBudget($user, [
-        'amount_limit' => 50000,
-    ]);
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            75000,
+            '2026-11-15'
+        );
 
-    $this->actingAs($user)
-        ->getJson("/api/budgets/{$budget->id}")
-        ->assertOk()
-        ->assertJsonPath('data.spent_amount', '75000')
-        ->assertJsonPath('data.remaining_amount', '-25000')
-        ->assertJsonPath('data.usage_percentage', 150);
-}
+        $budget = $this->createBudget($user, [
+            'amount_limit' => 50000,
+        ]);
 
-public function test_uncategorized_expense_is_counted_in_overall_budget_only(): void
-{
-    $user = $this->user();
-    $food = $this->category($user, 'Food');
+        $this->actingAs($user)
+            ->getJson("/api/budgets/{$budget->id}")
+            ->assertOk()
+            ->assertJsonPath('data.spent_amount', '75000')
+            ->assertJsonPath('data.remaining_amount', '-25000')
+            ->assertJsonPath('data.usage_percentage', 150);
+    }
 
-    $overallBudget = $this->createBudget($user, [
-        'name' => 'Overall November',
-        'amount_limit' => 100000,
-    ]);
+    public function test_uncategorized_expense_is_counted_in_overall_budget_only(): void
+    {
+        $user = $this->user();
+        $food = $this->category($user, 'Food');
 
-    $categoryBudget = $this->createBudget($user, [
-        'scope' => 'category',
-        'category_id' => $food->id,
-        'name' => 'Food November',
-        'amount_limit' => 50000,
-    ]);
+        $overallBudget = $this->createBudget($user, [
+            'name' => 'Overall November',
+            'amount_limit' => 100000,
+        ]);
 
-    // Pengeluaran dengan kategori.
-    $this->createTransaction(
-        $user,
-        $food,
-        'expense',
-        20000,
-        '2026-11-24'
-    );
+        $categoryBudget = $this->createBudget($user, [
+            'scope' => 'category',
+            'category_id' => $food->id,
+            'name' => 'Food November',
+            'amount_limit' => 50000,
+        ]);
 
-    // Pengeluaran tanpa kategori.
-    $this->createUncategorizedExpense(
-        $user,
-        30000,
-        '2026-11-25'
-    );
+        // Pengeluaran dengan kategori.
+        $this->createTransaction(
+            $user,
+            $food,
+            'expense',
+            20000,
+            '2026-11-24'
+        );
 
-    // Overall menghitung kedua pengeluaran.
-    $this->actingAs($user)
-        ->getJson("/api/budgets/{$overallBudget->id}")
-        ->assertOk()
-        ->assertJsonPath('data.spent_amount', '50000')
-        ->assertJsonPath('data.remaining_amount', '50000')
-        ->assertJsonPath('data.usage_percentage', 50)
-        ->assertJsonPath('data.transaction_count', 2);
+        // Pengeluaran tanpa kategori.
+        $this->createUncategorizedExpense(
+            $user,
+            30000,
+            '2026-11-25'
+        );
 
-    // Category hanya menghitung pengeluaran kategori Food.
-    $this->getJson("/api/budgets/{$categoryBudget->id}")
-        ->assertOk()
-        ->assertJsonPath('data.spent_amount', '20000')
-        ->assertJsonPath('data.remaining_amount', '30000')
-        ->assertJsonPath('data.usage_percentage', 40)
-        ->assertJsonPath('data.transaction_count', 1);
+        // Overall menghitung kedua pengeluaran.
+        $this->actingAs($user)
+            ->getJson("/api/budgets/{$overallBudget->id}")
+            ->assertOk()
+            ->assertJsonPath('data.spent_amount', '50000')
+            ->assertJsonPath('data.remaining_amount', '50000')
+            ->assertJsonPath('data.usage_percentage', 50)
+            ->assertJsonPath('data.transaction_count', 2);
 
-    $this->assertDatabaseHas('transactions', [
-        'user_id' => $user->id,
-        'category_id' => null,
-        'type' => 'expense',
-        'amount' => 30000,
-    ]);
-}
+        // Category hanya menghitung pengeluaran kategori Food.
+        $this->getJson("/api/budgets/{$categoryBudget->id}")
+            ->assertOk()
+            ->assertJsonPath('data.spent_amount', '20000')
+            ->assertJsonPath('data.remaining_amount', '30000')
+            ->assertJsonPath('data.usage_percentage', 40)
+            ->assertJsonPath('data.transaction_count', 1);
 
+        $this->assertDatabaseHas('transactions', [
+            'user_id' => $user->id,
+            'category_id' => null,
+            'type' => 'expense',
+            'amount' => 30000,
+        ]);
+    }
+
+    public function test_user_can_soft_delete_budget(): void
+    {
+        $user = $this->user();
+        $budget = $this->createBudget($user, [
+            'name' => 'To Delete',
+        ]);
+
+        $this->actingAs($user)
+            ->deleteJson("/api/budgets/{$budget->id}")
+            ->assertNoContent();
+
+        $this->assertSoftDeleted('budgets', [
+            'id' => $budget->id,
+        ]);
+
+        // Does not appear in index
+        $this->getJson('/api/budgets')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        // Does not appear in overview
+        $this->getJson('/api/budgets/overview')
+            ->assertOk()
+            ->assertJsonPath('data.period_groups', []);
+    }
+
+    public function test_deleted_budget_does_not_block_new_overlapping_budget(): void
+    {
+        $user = $this->user();
+        $budget = $this->createBudget($user, [
+            'name' => 'Old Budget',
+            'period_start' => '2026-11-01',
+            'period_end' => '2026-11-30',
+        ]);
+
+        // Soft delete old budget
+        $this->actingAs($user)
+            ->deleteJson("/api/budgets/{$budget->id}")
+            ->assertNoContent();
+
+        // Create new budget for same period and scope should succeed
+        $this->postJson('/api/budgets', $this->payload([
+            'name' => 'New Budget',
+            'period_start' => '2026-11-01',
+            'period_end' => '2026-11-30',
+        ]))->assertCreated();
+    }
+
+    public function test_user_cannot_delete_another_users_budget(): void
+    {
+        $owner = $this->user('owner@example.com');
+        $other = $this->user('other@example.com');
+
+        $budget = $this->createBudget($owner);
+
+        $this->actingAs($other)
+            ->deleteJson("/api/budgets/{$budget->id}")
+            ->assertNotFound();
+
+        $this->assertDatabaseHas('budgets', [
+            'id' => $budget->id,
+            'deleted_at' => null,
+        ]);
+    }
 }

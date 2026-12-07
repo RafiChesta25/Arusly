@@ -1,4 +1,5 @@
 ﻿<script setup>
+import UserAvatar from '../components/profile/UserAvatar.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -9,17 +10,12 @@ import {
 } from 'chart.js'
 import api, { initializeCsrf } from '../api/http'
 import { clearPreloadedDashboard, loadDashboard } from '../api/dashboard'
+import AppSidebar from '../components/layout/AppSidebar.vue'
+import NotificationBell from '../components/common/NotificationBell.vue'
+import { resolveSavingsGoalIcon } from '../utils/savingsIcons'
 import {
-  Home,
-  ArrowLeftRight,
-  TrendingUp,
-  PieChart,
   Target,
-  FileText,
-  User,
-  LogOut,
   Search,
-  Bell,
   CalendarDays,
   Wallet,
   ArrowDown,
@@ -38,8 +34,6 @@ import {
   ChevronRight,
   Lightbulb,
   Menu,
-  X,
-  Sparkles,
   ArrowUpRight,
   ArrowDownRight,
 } from 'lucide-vue-next'
@@ -53,17 +47,6 @@ Chart.register(
 
 const router = useRouter()
 
-const navItems = [
-  { label: 'Dashboard', icon: Home },
-  { label: 'Transaksi', icon: ArrowLeftRight },
-  { label: 'Analisis', icon: TrendingUp },
-  { label: 'Anggaran', icon: PieChart },
-  { label: 'Target Tabungan', icon: Target },
-  { label: 'Laporan', icon: FileText },
-  { label: 'Profile', icon: User },
-]
-
-const activeNav = ref('Dashboard')
 const activePeriod = ref('7 Hari')
 const selectedCategoryPeriod = ref('Bulan Ini')
 const searchQuery = ref('')
@@ -75,6 +58,7 @@ let lineChart
 let categoryChart
 const lineCanvas = ref(null)
 const categoryCanvas = ref(null)
+const categoryTip = ref(null)
 
 const currentDate = computed(() => new Intl.DateTimeFormat('id-ID', {
   weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
@@ -235,6 +219,9 @@ const filteredTransactions = computed(() => {
 })
 
 const savingsGoal = computed(() => dashboardData.value?.savings_goal ?? null)
+const savingsGoalIcon = computed(() => (
+  savingsGoal.value ? resolveSavingsGoalIcon(savingsGoal.value.icon, savingsGoal.value.name) : Monitor
+))
 const savingsGoalName = computed(() => {
   if (!dashboardData.value) {
     if (isLoading.value) return 'Memuat target...'
@@ -340,7 +327,24 @@ function navigate(label) {
     return
   }
 
-  showToast(`Menu ${label} belum diintegrasikan.`)
+  if (label === 'Anggaran') {
+    router.push({ name: 'budgets' })
+    return
+}
+
+  if (label === 'Target Tabungan') {
+    router.push({ name: 'savings-goals' })
+    return
+}
+
+  if (label === 'Laporan') {
+    router.push({ name: 'reports' })
+    return
+  }
+
+  if (label === 'Profil') {
+    router.push({ name: 'profile' })
+  }
 }
 
 function redirectToLogin() {
@@ -430,7 +434,15 @@ function createLineChart() {
           backgroundColor: '#142d2a',
           padding: 10,
           displayColors: true,
-          callbacks: { label: (context) => `${context.dataset.label}: Rp ${context.parsed.y.toFixed(1)} jt` },
+        callbacks: {
+            label: (context) => {
+              const amount = Math.round(
+                (context.parsed.y || 0) * 1000000,
+              )
+
+              return `${context.dataset.label}: ${formatRupiah(amount)}`
+            },
+          },
         },
       },
       scales: {
@@ -439,14 +451,21 @@ function createLineChart() {
           border: { display: false },
           ticks: { color: '#8b9aab', font: { family: 'DM Sans', size: 10 }, maxRotation: 0 },
         },
-        y: {
-          min: 0, max: 6,
+       y: {
+          beginAtZero: true,
           border: { display: false, dash: [3, 4] },
           grid: { color: '#edf2f2', drawTicks: false },
           ticks: {
-            stepSize: 2, color: '#9aa8b7', padding: 8,
+            color: '#9aa8b7',
+            padding: 8,
             font: { family: 'DM Sans', size: 10 },
-            callback: (value) => value === 0 ? '0' : `${value} jt`,
+            callback: (value) => {
+              if (Number(value) === 0) return '0'
+
+              return `${new Intl.NumberFormat('id-ID', {
+                maximumFractionDigits: 2,
+              }).format(Number(value))} jt`
+            },
           },
         },
       },
@@ -454,8 +473,45 @@ function createLineChart() {
   })
 }
 
+// Tooltip bawaan Chart.js digambar di dalam canvas 130px sehingga menutupi
+// total di tengah donat. Tooltip eksternal ini muncul di luar pusat donat.
+function externalCategoryTooltip({ chart, tooltip }) {
+  if (!tooltip || tooltip.opacity === 0 || !tooltip.dataPoints?.length) {
+    categoryTip.value = null
+    return
+  }
+
+  const item = categories.value[tooltip.dataPoints[0].dataIndex]
+
+  if (!item) {
+    categoryTip.value = null
+    return
+  }
+
+  const rect = chart.canvas.getBoundingClientRect()
+  const x = rect.left + tooltip.caretX
+  const y = rect.top + tooltip.caretY
+  const centerY = rect.top + rect.height / 2
+  // Jauhkan dari pusat donat: kursor di atas pusat -> tooltip di atasnya.
+  // Balik arah bila ruang di atas/bawah viewport tidak cukup.
+  let above = y <= centerY
+  if (above && y < 70) above = false
+  else if (!above && y > window.innerHeight - 70) above = true
+
+  categoryTip.value = {
+    // Jaga tooltip tetap di dalam layar pada viewport sempit.
+    x: Math.min(Math.max(x, 110), window.innerWidth - 110),
+    y: y + (above ? -8 : 8),
+    above,
+    name: item.name,
+    amount: item.amount,
+    percent: item.percent,
+  }
+}
+
 function createCategoryChart() {
   if (!categoryCanvas.value) return
+
   categoryChart = new Chart(categoryCanvas.value.getContext('2d'), {
     type: 'doughnut',
     data: {
@@ -475,33 +531,96 @@ function createCategoryChart() {
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#142d2a',
-          padding: 9,
-          callbacks: { label: (context) => `${context.label}: ${context.parsed}%` },
+          enabled: false,
+          external: externalCategoryTooltip,
         },
       },
     },
   })
 }
 
+function getNiceChartAxis(highestValue) {
+  const highest = Number.isFinite(highestValue)
+    ? Math.max(0, highestValue)
+    : 0
+
+  if (highest === 0) {
+    return {
+      max: 1,
+      stepSize: 0.2,
+    }
+  }
+
+  const targetValue = highest * 1.1
+  const roughStep = highest / 5
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep))
+  const normalized = roughStep / magnitude
+
+  let niceFactor
+
+  if (normalized <= 1) {
+    niceFactor = 1
+  } else if (normalized <= 2) {
+    niceFactor = 2
+  } else if (normalized <= 2.5) {
+    niceFactor = 2.5
+  } else if (normalized <= 5) {
+    niceFactor = 5
+  } else {
+    niceFactor = 10
+  }
+
+  const stepSize = niceFactor * magnitude
+
+  const max = Math.max(
+    stepSize,
+    Math.ceil(targetValue / stepSize) * stepSize,
+  )
+
+  return {
+    max: Number(max.toPrecision(12)),
+    stepSize: Number(stepSize.toPrecision(12)),
+  }
+}
+
 function updateLineChart(chartData) {
   if (!lineChart) return
-  const series = chartData?.series ?? []
-  const income = series.map((item) => Number(item.income) / 1000000 || 0)
-  const expense = series.map((item) => Number(item.expense) / 1000000 || 0)
 
-  lineChart.data.labels = series.map((item) => formatChartLabel(item.period, chartData?.interval))
+  const series = chartData?.series ?? []
+
+  const income = series.map((item) => {
+    const amount = Number(item.income ?? 0)
+    return Number.isFinite(amount) ? amount / 1000000 : 0
+  })
+
+  const expense = series.map((item) => {
+    const amount = Number(item.expense ?? 0)
+    return Number.isFinite(amount) ? amount / 1000000 : 0
+  })
+
+  lineChart.data.labels = series.map(
+    (item) => formatChartLabel(
+      item.period,
+      chartData?.interval,
+    ),
+  )
+
   lineChart.data.datasets[0].data = income
   lineChart.data.datasets[1].data = expense
 
   const highestValue = Math.max(0, ...income, ...expense)
-  const axisMaximum = Math.max(6, Math.ceil(highestValue / 2) * 2)
-  lineChart.options.scales.y.max = axisMaximum
-  lineChart.options.scales.y.ticks.stepSize = axisMaximum / 3
+  const axis = getNiceChartAxis(highestValue)
+
+  lineChart.options.scales.y.min = 0
+  lineChart.options.scales.y.max = axis.max
+  lineChart.options.scales.y.ticks.stepSize = axis.stepSize
+
   lineChart.update()
 }
 
 function updateCategoryChart() {
+  categoryTip.value = null
+
   if (!categoryChart) return
   categoryChart.data.labels = categories.value.map((item) => item.name)
   categoryChart.data.datasets[0].data = categories.value.map((item) => item.value)
@@ -553,6 +672,7 @@ watch(activePeriod, (period) => {
 })
 
 onBeforeUnmount(() => {
+  categoryTip.value = null
   lineChart?.destroy()
   categoryChart?.destroy()
   window.clearTimeout(toastTimer)
@@ -561,46 +681,15 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <div v-if="mobileMenuOpen" class="mobile-backdrop" @click="mobileMenuOpen = false"></div>
-
-    <aside class="sidebar" :class="{ 'sidebar-open': mobileMenuOpen }">
-      <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 42 32" fill="none" aria-hidden="true">
-          <path d="M3 12.7C9.1 12.7 12.3 4 20 4c6.1 0 8.9 7.4 18.5 7.4" stroke="#069c86" stroke-width="7" stroke-linecap="round" />
-          <path d="M3 22.2c6.1 0 9.3-8.5 17-8.5 6.1 0 8.9 7.4 18.5 7.4" stroke="#1caa91" stroke-width="7" stroke-linecap="round" />
-          <path d="M3 28c5.5 0 8.1-5 13.1-6.9" stroke="#65cbb7" stroke-width="5" stroke-linecap="round" />
-        </svg>
-        <span>Arusly</span>
-        <button class="close-sidebar" aria-label="Tutup menu" @click="mobileMenuOpen = false"><X :size="19" /></button>
-      </div>
-
-      <nav class="navigation" aria-label="Navigasi utama">
-        <button
-          v-for="item in navItems"
-          :key="item.label"
-          class="nav-link"
-          :class="{ 'nav-active': activeNav === item.label }"
-          @click="navigate(item.label)"
-        >
-          <component :is="item.icon" :size="18" :stroke-width="1.8" />
-          <span>{{ item.label }}</span>
-        </button>
-        <button
-          class="nav-link nav-logout"
-          :disabled="isLoggingOut"
-          @click="handleLogout"
-        >
-          <LogOut :size="18" :stroke-width="1.8" />
-          <span>{{ isLoggingOut ? 'Keluar...' : 'Keluar' }}</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-tip">
-        <div class="tip-icon"><Sparkles :size="17" /></div>
-        <p>Kelola keuangan hari ini, untuk masa depan yang lebih baik.</p>
-        <button aria-label="Baca tips" @click="showToast('Catat transaksi secara rutin agar laporan keuangan tetap akurat.')"><ArrowUpRight :size="15" /></button>
-      </div>
-    </aside>
+    <AppSidebar
+      active-nav="Dashboard"
+      :mobile-menu-open="mobileMenuOpen"
+      :is-logging-out="isLoggingOut"
+      @close="mobileMenuOpen = false"
+      @navigate="navigate($event.label)"
+      @logout="handleLogout"
+      @tip="showToast('Catat transaksi secara rutin agar laporan keuangan tetap akurat.')"
+    />
 
     <main class="main-content">
       <header class="topbar">
@@ -611,9 +700,14 @@ onBeforeUnmount(() => {
           <kbd>⌘ K</kbd>
         </label>
         <div class="topbar-actions">
-          <button class="notification-button" aria-label="Notifikasi" @click="showToast('Belum ada notifikasi baru.')"><Bell :size="17" /></button>
-          <button class="profile-button" @click="showToast('Pengaturan profil akan tersedia di halaman Profile.')">
-            <span class="avatar">{{ userInitials }}</span>
+          <NotificationBell :icon-size="17" />
+          <button class="profile-button" @click="navigate('Profil')">
+             <UserAvatar
+            class="avatar"
+            :initials="userInitials"
+            :user="dashboardData?.user"
+            alt="Foto profil pengguna"
+          />
             <span class="profile-name">{{ currentUserName }}</span>
           </button>
         </div>
@@ -678,6 +772,22 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+
+          <Teleport to="body">
+            <div
+              v-if="categoryTip"
+              class="category-tooltip"
+              :style="{
+                left: `${categoryTip.x}px`,
+                top: `${categoryTip.y}px`,
+                transform: `translate(-50%, ${categoryTip.above ? '-100%' : '0'})`,
+              }"
+              role="status"
+            >
+              <strong>{{ categoryTip.name }}</strong>
+              <span>Rp {{ categoryTip.amount }} ({{ categoryTip.percent }})</span>
+            </div>
+          </Teleport>
         </article>
       </section>
 
@@ -713,9 +823,9 @@ onBeforeUnmount(() => {
               <button class="text-action" @click="navigate('Target Tabungan')">Lihat Semua <ArrowUpRight :size="12" /></button>
             </div>
             <div class="goal-card">
-              <div class="goal-icon"><Monitor :size="18" /></div>
+              <div class="goal-icon"><component :is="savingsGoalIcon" :size="18" /></div>
               <div class="goal-info"><strong>{{ savingsGoalName }}</strong><span>{{ savingsGoalAmount }}</span></div>
-              <button class="goal-arrow" aria-label="Detail target" @click="showToast(`Detail target ${savingsGoalName}.`)"><ChevronRight :size="17" /></button>
+              <button class="goal-arrow" aria-label="Detail target" @click="navigate('Target Tabungan')"><ChevronRight :size="17" /></button>
             </div>
             <div class="progress-track"><span :style="{ width: savingsGoalProgressWidth }"></span></div>
             <div class="progress-meta"><span>{{ savingsGoalDeadlineLabel }}</span><strong>{{ savingsGoalProgressLabel }}</strong></div>

@@ -92,6 +92,9 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; pointer-events: none; }
 .donut-center strong { color: #243447; font-size: 9px; font-weight: 700; }
 .donut-center span { color: #9aa7b4; font-size: 7px; margin-top: 2px; }
+.category-tooltip { position: fixed; z-index: 60; display: flex; flex-direction: column; gap: 2px; max-width: min(220px, calc(100vw - 16px)); padding: 9px; border-radius: 8px; background: #142d2a; color: #fff; font-size: 10px; line-height: 1.35; text-align: center; pointer-events: none; }
+.category-tooltip strong { font-weight: 700; }
+.category-tooltip span { color: #d7e6e2; }
 .category-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
 .category-row { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 28px auto; align-items: center; gap: 5px; color: #617184; font-size: 7px; }
 .category-name { display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }

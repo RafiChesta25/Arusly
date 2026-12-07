@@ -3,6 +3,7 @@
 namespace Tests\Feature\Finance;
 
 use App\Models\Category;
+use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\TransactionService;
@@ -193,6 +194,45 @@ class TransactionApiTest extends TestCase
         ]);
     }
 
+    public function test_saving_transactions_expose_the_goal_icon(): void
+    {
+        $user = $this->user();
+        $category = $this->category($user, 'Salary', 'income');
+
+        $holiday = $user->savingsGoals()->create([
+            'name' => 'Liburan',
+            'icon' => 'plane',
+            'target_amount' => 1000000,
+            'status' => 'active',
+        ]);
+        $laptop = $user->savingsGoals()->create([
+            'name' => 'Laptop',
+            'icon' => 'laptop',
+            'target_amount' => 5000000,
+            'status' => 'active',
+        ]);
+        $legacy = $user->savingsGoals()->create([
+            'name' => 'Dana Darurat',
+            'target_amount' => 2000000,
+            'status' => 'active',
+        ]);
+
+        $this->createTransaction($user, $this->incomePayload($category, ['amount' => 300000]));
+        $this->saving($user, $holiday, 'deposit', 100000, '2026-11-25', 'Setor liburan');
+        $this->saving($user, $holiday, 'withdrawal', 40000, '2026-11-28', 'Tarik liburan');
+        $this->saving($user, $laptop, 'deposit', 50000, '2026-11-26', 'Setor laptop');
+        $this->saving($user, $legacy, 'deposit', 50000, '2026-11-27', 'Setor darurat');
+
+        $this->actingAs($user)
+            ->getJson('/api/transactions?type=saving&per_page=10')
+            ->assertOk()
+            ->assertJsonPath('total', 4)
+            ->assertJsonPath('data.0.savings_goal.icon', 'plane')
+            ->assertJsonPath('data.1.savings_goal.icon', null)
+            ->assertJsonPath('data.2.savings_goal.icon', 'laptop')
+            ->assertJsonPath('data.3.savings_goal.icon', 'plane');
+    }
+
     private function user(string $email = 'owner@example.com'): User
     {
         return User::create([
@@ -217,6 +257,24 @@ class TransactionApiTest extends TestCase
     private function createTransaction(User $user, array $payload): Transaction
     {
         return app(TransactionService::class)->create($user, $payload);
+    }
+
+    private function saving(
+        User $user,
+        SavingsGoal $goal,
+        string $action,
+        int $amount,
+        string $date,
+        string $description
+    ): Transaction {
+        return $this->createTransaction($user, [
+            'type' => 'saving',
+            'savings_goal_id' => $goal->id,
+            'saving_action' => $action,
+            'amount' => $amount,
+            'transaction_date' => $date,
+            'description' => $description,
+        ]);
     }
 
     private function incomePayload(

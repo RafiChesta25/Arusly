@@ -18,6 +18,11 @@ class TransactionService
     // shortcut: per-transaction cap; PHP int overflow needs >9.2M max rows for one user, raise only with a wider aggregate type.
     private const MAX_AMOUNT = 1_000_000_000_000;
 
+    public function __construct(
+        private readonly NotificationService $notifications,
+        private readonly SavingsGoalService $savingsGoals
+    ) {}
+
     public function create(User $user, array $data): Transaction
     {
         $data = $this->validate($data);
@@ -91,10 +96,28 @@ class TransactionService
     private function createWithinUserLock(User $user, array $data): Transaction
     {
         $goal = $this->lockGoal($user, $data);
+        $goalBefore = $goal ? $this->goalPercentage($user, (int) $goal->id) : null;
         $this->assertCategory($user, $data);
         $this->assertBalance($user, null, $data, $goal);
 
-        return $user->transactions()->create($this->attributes($data));
+        $transaction = $user->transactions()->create($this->attributes($data));
+
+        if ($goal) {
+            $this->notifications->notifyGoalAchieved(
+                $user,
+                (int) $goal->id,
+                $goalBefore
+            );
+        }
+
+        if ($data['type'] === 'expense') {
+            $this->notifications->syncBudgetThresholds(
+                $user,
+                [$data['transaction_date']]
+            );
+        }
+
+        return $transaction;
     }
 
     /** Build a stable hash from normalized, validated transaction fields only. */
@@ -145,6 +168,21 @@ class TransactionService
             $this->lockUser($user);
 
             $transaction = $this->ownedTransaction($user, $transactionId);
+            $oldType = $transaction->type;
+            $oldDate = $transaction->transaction_date->toDateString();
+            $oldGoalId = $transaction->savings_goal_id === null
+                ? null
+                : (int) $transaction->savings_goal_id;
+            $newGoalId = $data['type'] === 'saving'
+                ? (int) $data['savings_goal_id']
+                : null;
+            $oldGoalBefore = $oldGoalId
+                ? $this->goalPercentage($user, $oldGoalId)
+                : null;
+            $newGoalBefore = $newGoalId !== null && $newGoalId !== $oldGoalId
+                ? $this->goalPercentage($user, $newGoalId)
+                : $oldGoalBefore;
+
             $goal = $this->lockGoal($user, $data, $transaction);
             $this->assertOldGoalIsNotArchived($user, $transaction, $data);
             $this->assertCategory($user, $data, $transaction);
@@ -152,6 +190,29 @@ class TransactionService
             $this->assertOldGoal($user, $transaction, $data);
 
             $transaction->update($this->attributes($data));
+
+            if ($oldType === 'expense' || $data['type'] === 'expense') {
+                $this->notifications->syncBudgetThresholds(
+                    $user,
+                    [$oldDate, $data['transaction_date']]
+                );
+            }
+
+            if ($oldGoalId !== null && $oldGoalId !== $newGoalId) {
+                $this->notifications->notifyGoalAchieved(
+                    $user,
+                    $oldGoalId,
+                    $oldGoalBefore
+                );
+            }
+
+            if ($newGoalId !== null) {
+                $this->notifications->notifyGoalAchieved(
+                    $user,
+                    $newGoalId,
+                    $newGoalBefore
+                );
+            }
 
             return $transaction;
         }, 3);
@@ -163,6 +224,8 @@ class TransactionService
             $this->lockUser($user);
 
             $transaction = $this->ownedTransaction($user, $transactionId);
+            $wasExpense = $transaction->type === 'expense';
+            $transactionDate = $transaction->transaction_date->toDateString();
 
             if ($transaction->type === 'saving') {
                 $goal = $user->savingsGoals()
@@ -180,6 +243,13 @@ class TransactionService
             }
 
             $transaction->delete();
+
+            if ($wasExpense) {
+                $this->notifications->syncBudgetThresholds(
+                    $user,
+                    [$transactionDate]
+                );
+            }
         }, 3);
     }
 
@@ -207,28 +277,72 @@ class TransactionService
         return $this->goalBalanceExcluding($user, $savingsGoalId, null);
     }
 
+    private function goalPercentage(User $user, int $savingsGoalId): ?float
+    {
+        $goal = $this->savingsGoals->goalProgress($user, $savingsGoalId);
+
+        return $goal === null ? null : (float) $goal['progress_percentage'];
+    }
+
     private function validate(array $data): array
     {
         $data = Validator::make($data, [
             'type' => ['required', 'in:income,expense,saving'],
-            'category_id' => ['nullable', 'integer', 'min:1'],
-            'savings_goal_id' => ['nullable', 'integer'],
-            'saving_action' => ['nullable', 'in:deposit,withdrawal'],
-            'amount' => ['required', 'integer', 'min:1', 'max:'.self::MAX_AMOUNT],
-           'transaction_date' => [
+
+            // Income wajib memiliki kategori.
+            // Expense boleh tanpa kategori.
+            'category_id' => [
+                'nullable',
+                'required_if:type,income',
+                'integer',
+                'min:1',
+            ],
+
+            'savings_goal_id' => [
+                'nullable',
+                'integer',
+                'min:1',
+            ],
+
+            'saving_action' => [
+                'nullable',
+                'in:deposit,withdrawal',
+            ],
+
+            'amount' => [
+                'required',
+                'integer',
+                'min:1',
+                'max:'.self::MAX_AMOUNT,
+            ],
+
+            'transaction_date' => [
                 'required',
                 'date_format:Y-m-d',
-                'before_or_equal:' . now('Asia/Jakarta')->toDateString(),
+                'before_or_equal:'.now('Asia/Jakarta')->toDateString(),
             ],
-            'description' => ['required', 'string', 'max:150'],
-            'notes' => ['nullable', 'string'],
-            ], [
-            'transaction_date.before_or_equal' =>
-            'Tanggal transaksi tidak boleh melebihi hari ini.',
+
+            'description' => [
+                'required',
+                'string',
+                'max:150',
+            ],
+
+            'notes' => [
+                'nullable',
+                'string',
+            ],
+        ], [
+            'category_id.required_if' => 'Transaksi income wajib memiliki kategori.',
+
+            'transaction_date.before_or_equal' => 'Tanggal transaksi tidak boleh melebihi hari ini.',
         ])->validate();
 
         if ($data['type'] === 'saving') {
-            if (empty($data['savings_goal_id']) || empty($data['saving_action'])) {
+            if (
+                empty($data['savings_goal_id'])
+                || empty($data['saving_action'])
+            ) {
                 throw ValidationException::withMessages([
                     'savings_goal_id' => 'A savings transaction needs a goal and an action.',
                 ]);
@@ -239,15 +353,11 @@ class TransactionService
                     'category_id' => 'A savings transaction must not have a category.',
                 ]);
             }
-                } else {
-            if (! empty($data['savings_goal_id']) || ! empty($data['saving_action'])) {
-                throw ValidationException::withMessages([
-                    'savings_goal_id' => 'Income and expense transactions must not have a savings goal or action.',
-                ]);
-            }
-
-
-            if (! empty($data['savings_goal_id']) || ! empty($data['saving_action'])) {
+        } else {
+            if (
+                ! empty($data['savings_goal_id'])
+                || ! empty($data['saving_action'])
+            ) {
                 throw ValidationException::withMessages([
                     'savings_goal_id' => 'Income and expense transactions must not have a savings goal or action.',
                 ]);
@@ -332,30 +442,30 @@ class TransactionService
         }
     }
 
-   private function assertCategory(User $user, array $data, ?Transaction $transaction = null): void
-{
-    if ($data['type'] === 'saving' || empty($data['category_id'])) {
-        return;
+    private function assertCategory(User $user, array $data, ?Transaction $transaction = null): void
+    {
+        if ($data['type'] === 'saving' || empty($data['category_id'])) {
+            return;
+        }
+
+        $category = Category::query()
+            ->whereKey($data['category_id'])
+            ->where('user_id', $user->id)
+            ->where('type', $data['type'])
+            ->lockForUpdate()
+            ->first();
+
+        // Historical rows keep their own category after deactivation.
+        $keepsHistoricalCategory = $transaction
+            && $transaction->type === $data['type']
+            && (int) $transaction->category_id === (int) $data['category_id'];
+
+        if (! $category || (! $category->is_active && ! $keepsHistoricalCategory)) {
+            throw ValidationException::withMessages([
+                'category_id' => "The category must be an active {$data['type']} category owned by you.",
+            ]);
+        }
     }
-
-    $category = Category::query()
-        ->whereKey($data['category_id'])
-        ->where('user_id', $user->id)
-        ->where('type', $data['type'])
-        ->lockForUpdate()
-        ->first();
-
-    // Historical rows keep their own category after deactivation.
-    $keepsHistoricalCategory = $transaction
-        && $transaction->type === $data['type']
-        && (int) $transaction->category_id === (int) $data['category_id'];
-
-    if (! $category || (! $category->is_active && ! $keepsHistoricalCategory)) {
-        throw ValidationException::withMessages([
-            'category_id' => "The category must be an active {$data['type']} category owned by you.",
-        ]);
-    }
-}
 
     private function assertBalance(User $user, ?int $excludeTransactionId, array $data, ?SavingsGoal $goal): void
     {

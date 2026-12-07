@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Budget;
+use App\Services\BudgetOverviewService;
 use App\Services\BudgetService;
 use App\Services\BudgetUsageService;
 use Illuminate\Http\JsonResponse;
@@ -48,6 +49,18 @@ class BudgetController extends Controller
 
         return response()->json($budgets)
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
+     * Single payload for the Ringkasan, Tren, and Kategori tabs.
+     */
+    public function overview(
+        Request $request,
+        BudgetOverviewService $service
+    ): JsonResponse {
+        return response()->json([
+            'data' => $service->overview($request->user()),
+        ])->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -129,6 +142,21 @@ class BudgetController extends Controller
     }
 
     /**
+     * Delete an owned budget (soft delete).
+     */
+    public function destroy(Request $request, int $budget): JsonResponse
+    {
+        $record = $request->user()
+            ->budgets()
+            ->whereKey($budget)
+            ->firstOrFail();
+
+        $record->delete();
+
+        return response()->json(null, 204)->header('Cache-Control', 'no-store, private');
+    }
+
+    /**
      * Only accept fields supported by BudgetService.
      */
     private function budgetPayload(Request $request): array
@@ -140,6 +168,7 @@ class BudgetController extends Controller
             'amount_limit',
             'period_start',
             'period_end',
+            'notes',
         ]);
     }
 
@@ -159,6 +188,7 @@ class BudgetController extends Controller
         return $this->budgetData(
             $budget,
             $usage[$budget->id] ?? []
+
         );
     }
 
@@ -177,6 +207,7 @@ class BudgetController extends Controller
             'amount_limit' => (int) $budget->amount_limit,
             'period_start' => $budget->period_start->toDateString(),
             'period_end' => $budget->period_end->toDateString(),
+            'notes' => $budget->notes,
 
             'spent_amount' => $usage['spent_amount'] ?? '0',
             'remaining_amount' => $usage['remaining_amount']

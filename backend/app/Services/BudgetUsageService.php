@@ -34,15 +34,10 @@ class BudgetUsageService
             ->leftJoin('transactions as t', function ($join) {
                 $join->on('t.user_id', '=', 'b.user_id')
                     ->where('t.type', '=', 'expense')
-                    ->whereColumn(
-                        't.transaction_date',
-                        '>=',
-                        'b.period_start'
-                    )
-                    ->whereColumn(
-                        't.transaction_date',
-                        '<=',
-                        'b.period_end'
+                    // Bandingkan tanggal saja: SQLite menyimpan cast date
+                    // dengan komponen waktu, MySQL tidak. Keduanya didukung.
+                    ->whereRaw(
+                        'DATE(t.transaction_date) BETWEEN DATE(b.period_start) AND DATE(b.period_end)'
                     )
                     ->where(function ($query) {
                         $query->where('b.scope', '=', 'overall')
@@ -55,6 +50,7 @@ class BudgetUsageService
             })
             ->where('b.user_id', $userId)
             ->whereIn('b.id', $budgetIds)
+            ->whereNull('b.deleted_at')
             ->groupBy('b.id', 'b.amount_limit')
             ->select([
                 'b.id as budget_id',
@@ -78,10 +74,9 @@ class BudgetUsageService
             $result[(int) $row->budget_id] = [
                 'spent_amount' => (string) $spent,
                 'remaining_amount' => (string) ($limit - $spent),
-                'usage_percentage' => round(
-                    ($spent / $limit) * 100,
-                    2
-                ),
+                'usage_percentage' => $limit > 0
+                    ? round(($spent / $limit) * 100, 2)
+                    : 0.0,
                 'transaction_count' => (int) $row->transaction_count,
             ];
         }

@@ -57,7 +57,7 @@ class AnalysisSummaryApiTest extends TestCase
         $isSaving = $type === 'saving';
 
         return $user->transactions()->create([
-            'category_id' => $isSaving ? null : $category->id,
+            'category_id' => $isSaving ? null : $category?->id,
             'savings_goal_id' => $isSaving
                 ? $extra['savings_goal_id']
                 : null,
@@ -280,6 +280,64 @@ class AnalysisSummaryApiTest extends TestCase
         $this->assertStringNotContainsString(
             'Other Food',
             $response->getContent()
+        );
+    }
+
+    public function test_summary_includes_uncategorized_expenses_in_breakdown_and_insight(): void
+    {
+        $this->freeze();
+
+        $user = $this->user();
+
+        $food = $this->category($user, 'Food', 'expense');
+        $transport = $this->category($user, 'Transport', 'expense');
+
+        // Current period: November.
+        $this->transaction($user, 'expense', $food, 400000, '2026-11-05');
+        $this->transaction($user, 'expense', $transport, 300000, '2026-11-10');
+        $this->transaction($user, 'expense', null, 300000, '2026-11-15');
+
+        // Previous period: October.
+        $this->transaction($user, 'expense', $food, 400000, '2026-10-05');
+        $this->transaction($user, 'expense', null, 200000, '2026-10-15');
+
+        $this->actingAs($user);
+
+        $response = $this->getJson('/api/analysis/summary');
+
+        $response->assertOk()
+            ->assertJsonPath(
+                'data.summary.total_expense.amount',
+                '1000000'
+            )
+            ->assertJsonPath(
+                'data.expense_breakdown.total_amount',
+                '1000000'
+            )
+            ->assertJsonFragment([
+                'category_id' => null,
+                'name' => 'Tanpa Kategori',
+                'icon' => null,
+                'amount' => '300000',
+                'transaction_count' => 1,
+                'percentage' => 30,
+            ])
+            ->assertJsonPath(
+                'data.insight.category.id',
+                null
+            )
+            ->assertJsonPath(
+                'data.insight.category.name',
+                'Tanpa Kategori'
+            );
+
+        $categories = $response->json(
+            'data.expense_breakdown.categories'
+        );
+
+        $this->assertEquals(
+            100,
+            round(array_sum(array_column($categories, 'percentage')), 2)
         );
     }
 }

@@ -6,6 +6,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 class FinanceSchemaTest extends TestCase
@@ -28,9 +29,19 @@ class FinanceSchemaTest extends TestCase
         ]));
 
         $this->assertTrue(Schema::hasColumns('budgets', [
-            'id', 'user_id', 'category_id', 'scope', 'name', 'amount_limit',
-            'period_start', 'period_end', 'created_at', 'updated_at',
+            'id',
+            'user_id',
+            'category_id',
+            'scope',
+            'name',
+            'amount_limit',
+            'period_start',
+            'period_end',
+            'notes',
+            'created_at',
+            'updated_at',
         ]));
+
     }
 
     public function test_records_cannot_reference_another_users_category(): void
@@ -65,30 +76,62 @@ class FinanceSchemaTest extends TestCase
     public function test_transaction_type_combinations_are_enforced(): void
     {
         $user = $this->user('user@example.com');
-        $category = $this->category($user);
+
+        $incomeCategory = $this->category(
+            $user,
+            'income',
+            'Salary'
+        );
+
+        $expenseCategory = $this->category(
+            $user,
+            'expense',
+            'Food'
+        );
+
         $goal = $this->savingsGoal($user);
 
-
-        // Income tanpa kategori diperbolehkan.
-        $this->transaction($user, [
+        // Income tanpa kategori harus ditolak.
+        $this->assertRejected(fn () => $this->transaction($user, [
             'type' => 'income',
             'category_id' => null,
+        ]));
+
+        // Income dengan kategori diperbolehkan.
+        $this->transaction($user, [
+            'type' => 'income',
+            'category_id' => $incomeCategory,
         ]);
 
-        // Expense tanpa kategori juga diperbolehkan.
+        // Expense tanpa kategori diperbolehkan.
         $this->transaction($user, [
             'type' => 'expense',
             'category_id' => null,
         ]);
 
-        $this->assertDatabaseCount('transactions', 2);
-
-        // Income dengan kategori tetap diperbolehkan.
+        // Expense dengan kategori juga diperbolehkan.
         $this->transaction($user, [
-            'category_id' => $category,
+            'type' => 'expense',
+            'category_id' => $expenseCategory,
         ]);
 
-        // Saving wajib tanpa kategori, tetapi harus memiliki goal dan action.
+        // Saving tanpa action harus ditolak.
+        $this->assertRejected(fn () => $this->transaction($user, [
+            'type' => 'saving',
+            'category_id' => null,
+            'savings_goal_id' => $goal,
+            'saving_action' => null,
+        ]));
+
+        // Saving tanpa goal harus ditolak.
+        $this->assertRejected(fn () => $this->transaction($user, [
+            'type' => 'saving',
+            'category_id' => null,
+            'savings_goal_id' => null,
+            'saving_action' => 'deposit',
+        ]));
+
+        // Saving valid diperbolehkan.
         $this->transaction($user, [
             'category_id' => null,
             'savings_goal_id' => $goal,
@@ -97,7 +140,6 @@ class FinanceSchemaTest extends TestCase
         ]);
 
         $this->assertDatabaseCount('transactions', 4);
-
     }
 
     public function test_amounts_must_be_greater_than_zero(): void
@@ -199,20 +241,23 @@ class FinanceSchemaTest extends TestCase
         ]);
     }
 
+    #[Group('mysql')]
     public function test_mysql_check_constraints_are_installed(): void
     {
         if (DB::getDriverName() !== 'mysql') {
-            $this->markTestSkipped('CHECK constraints are MySQL-only; SQLite uses triggers.');
+            $this->markTestSkipped(
+                'CHECK constraints are tested using MySQL.'
+            );
         }
 
-      $checks = DB::table('information_schema.table_constraints')
-        ->selectRaw('CONSTRAINT_NAME AS constraint_name')
-        ->where('constraint_type', 'CHECK')
-        ->where('constraint_schema', DB::getDatabaseName())
-        ->whereIn('table_name', ['transactions', 'budgets'])
-        ->get()
-        ->pluck('constraint_name')
-        ->all();
+        $checks = DB::table('information_schema.table_constraints')
+            ->selectRaw('CONSTRAINT_NAME AS constraint_name')
+            ->where('constraint_type', 'CHECK')
+            ->where('constraint_schema', DB::getDatabaseName())
+            ->whereIn('table_name', ['transactions', 'budgets'])
+            ->get()
+            ->pluck('constraint_name')
+            ->all();
 
         $this->assertEqualsCanonicalizing([
             'transactions_type_combination_check',
@@ -221,6 +266,35 @@ class FinanceSchemaTest extends TestCase
             'budgets_amount_limit_positive_check',
             'budgets_period_range_check',
         ], $checks);
+
+        // Pastikan CHECK transaksi benar-benar menolak kombinasi yang tidak valid.
+        $user = $this->user('mysql-check@example.com');
+
+        $this->assertRejected(fn () => $this->transaction($user, [
+            'type' => 'income',
+            'category_id' => null,
+        ]));
+
+        $this->assertRejected(fn () => $this->transaction($user, [
+            'type' => 'expense',
+            'category_id' => null,
+            'amount' => 0,
+        ]));
+
+        // Pastikan CHECK anggaran benar-benar aktif.
+        $this->assertRejected(fn () => $this->budget($user, [
+            'scope' => 'category',
+            'category_id' => null,
+        ]));
+
+        $this->assertRejected(fn () => $this->budget($user, [
+            'amount_limit' => 0,
+        ]));
+
+        $this->assertRejected(fn () => $this->budget($user, [
+            'period_start' => '2026-11-30',
+            'period_end' => '2026-11-01',
+        ]));
     }
 
     private function user(string $email): int

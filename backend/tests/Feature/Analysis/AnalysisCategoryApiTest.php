@@ -4,7 +4,6 @@ namespace Tests\Feature\Analysis;
 
 use App\Models\Budget;
 use App\Models\Category;
-use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Models\User;
 use Carbon\CarbonImmutable;
@@ -51,12 +50,12 @@ class AnalysisCategoryApiTest extends TestCase
     private function transaction(
         User $user,
         string $type,
-        Category $category,
+        ?Category $category,
         int $amount,
         string $date
     ): Transaction {
         return $user->transactions()->create([
-            'category_id' => $category->id,
+            'category_id' => $category?->id,
             'savings_goal_id' => null,
             'type' => $type,
             'saving_action' => null,
@@ -437,7 +436,7 @@ class AnalysisCategoryApiTest extends TestCase
                 'data.metrics.most_suitable_budget.usage_percentage',
                 90
             )
-           ->assertJsonPath(
+            ->assertJsonPath(
                 'data.budget_breakdown.categories.0.usage_percentage',
                 120
             );
@@ -627,5 +626,91 @@ class AnalysisCategoryApiTest extends TestCase
                 'data.metrics.largest_income_category',
                 null
             );
+    }
+
+    public function test_uncategorized_expenses_are_included_but_excluded_from_category_budgets(): void
+    {
+        $this->freeze();
+
+        $user = $this->user();
+
+        $food = $this->category($user, 'Makanan');
+        $transport = $this->category($user, 'Transportasi');
+
+        $this->transaction(
+            $user,
+            'expense',
+            $food,
+            400000,
+            '2026-11-05'
+        );
+
+        $this->transaction(
+            $user,
+            'expense',
+            $transport,
+            300000,
+            '2026-11-10'
+        );
+
+        $this->transaction(
+            $user,
+            'expense',
+            null,
+            300000,
+            '2026-11-15'
+        );
+
+        $this->categoryBudget($user, $food, 500000);
+        $this->categoryBudget($user, $transport, 500000);
+
+        $response = $this->actingAs($user)
+            ->getJson('/api/analysis/categories');
+
+        $response->assertOk()
+            ->assertJsonPath(
+                'data.expense_breakdown.total_amount',
+                '1000000'
+            )
+            ->assertJsonFragment([
+                'category_id' => null,
+                'name' => 'Tanpa Kategori',
+                'icon' => null,
+                'is_active' => null,
+                'amount' => '300000',
+                'transaction_count' => 1,
+                'percentage' => 30,
+            ]);
+
+        $expenses = $response->json(
+            'data.expense_breakdown.categories'
+        );
+
+        $this->assertEquals(
+            100,
+            round(array_sum(array_column($expenses, 'percentage')), 2)
+        );
+
+        $budgetCategories = $response->json(
+            'data.budget_breakdown.categories'
+        );
+
+        // Tanpa Kategori tidak boleh masuk ke anggaran kategori.
+        $this->assertCount(2, $budgetCategories);
+
+        $this->assertNotContains(
+            'Tanpa Kategori',
+            array_column($budgetCategories, 'name')
+        );
+
+        $response->assertJsonPath(
+            'data.budget_breakdown.has_category_budgets',
+            true
+        );
+
+        $response->assertJsonPath(
+            'data.metrics.most_suitable_budget.name',
+            'Makanan'
+        );
     }
 }

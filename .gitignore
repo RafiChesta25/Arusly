@@ -39,3 +39,6 @@ Thumbs.db
 # Test cache and temporary debug files
 /backend/.phpunit.result.cache
 /backend/tmp_dump_trends.php
+
+# Local SDD progress
+/.superpowers/

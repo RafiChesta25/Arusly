@@ -3,6 +3,7 @@
  * Blok ini dieksekusi SEKALI saat modul dimuat (bukan per-instance komponen).
  * Isinya: registrasi Chart.js, formatter, konstanta, dan fungsi murni.
  */
+import UserAvatar from '../components/profile/UserAvatar.vue'
 import {
   Chart,
   ArcElement,
@@ -32,11 +33,6 @@ Chart.register(
   PointElement,
   Tooltip,
 )
-
-// Cache nama pengguna agar /api/auth/me tidak dipanggil ulang setiap pindah halaman.
-// Wajib di-reset saat logout / sesi berakhir (401) agar nama pengguna lama
-// tidak tampil untuk akun lain yang login berikutnya di tab yang sama.
-let cachedUserName = null
 
 // Pesan dari server hanya ditampilkan untuk error 4xx (pesan validasi).
 // Error 5xx / jaringan memakai pesan umum agar detail internal tidak bocor ke UI.
@@ -160,6 +156,7 @@ function monthToDate(period) {
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
+import NotificationBell from '../components/common/NotificationBell.vue'
 import {
   Home,
   ArrowLeftRight,
@@ -170,7 +167,6 @@ import {
   User,
   LogOut,
   Search,
-  Bell,
   ArrowUp,
   Menu,
   X,
@@ -190,6 +186,7 @@ import {
   WifiOff,
 } from 'lucide-vue-next'
 
+import { getCurrentUser } from '../api/auth'
 import api, { initializeCsrf } from '../api/http'
 import { clearPreloadedDashboard } from '../api/dashboard'
 import {
@@ -200,15 +197,15 @@ import {
 
 const router = useRouter()
 
-// Navigasi utama. `route` diisi jika halamannya sudah tersedia.
+// Navigasi utama seluruh halaman.
 const navItems = [
   { label: 'Dashboard', icon: Home, route: 'dashboard' },
   { label: 'Transaksi', icon: ArrowLeftRight, route: 'transactions' },
   { label: 'Analisis', icon: TrendingUp, route: 'analysis' },
-  { label: 'Anggaran', icon: PieChart },
-  { label: 'Target Tabungan', icon: Target },
-  { label: 'Laporan', icon: FileText },
-  { label: 'Profile', icon: User },
+  { label: 'Anggaran', icon: PieChart, route: 'budgets' },
+  { label: 'Target Tabungan', icon: Target, route: 'savings-goals' },
+  { label: 'Laporan', icon: FileText, route: 'reports' },
+  { label: 'Profile', icon: User, route: 'profile' },
 ]
 
 const activeNav = 'Analisis'
@@ -217,7 +214,8 @@ const activeTab = ref('Ringkasan')
 const mobileMenuOpen = ref(false)
 const isLoggingOut = ref(false)
 const toastMessage = ref('')
-const currentUserName = ref(cachedUserName ?? 'Pengguna Arusly')
+const currentUser = ref(null)
+const currentUserName = ref('Pengguna Arusly')
 const searchQuery = ref('')
 
 let toastTimer
@@ -613,10 +611,7 @@ function navigate(item) {
 
   if (item.route) {
     router.push({ name: item.route })
-    return
   }
-
-  showToast(`Menu ${item.label} belum diintegrasikan.`)
 }
 
 function destroyOverviewCharts() {
@@ -700,19 +695,14 @@ function showToast(message) {
 }
 
 function goToBudgets() {
-  if (router.hasRoute('budgets')) {
-    router.push({ name: 'budgets' })
-    return
-  }
-
-  showToast('Halaman Anggaran sedang disiapkan.')
+  router.push({ name: 'budgets' })
 }
 
 /* ---------- Logout (mengikuti mekanisme Dashboard) ---------- */
 
 function redirectToLogin() {
   clearPreloadedDashboard()
-  cachedUserName = null
+  currentUser.value = null
 
   window.location.replace(router.resolve({ name: 'login' }).href)
 }
@@ -756,18 +746,12 @@ async function handleLogout() {
 }
 
 async function loadCurrentUser() {
-  if (cachedUserName) return
-
   try {
-    const response = await api.get('/api/auth/me')
+    const user = await getCurrentUser()
 
-    const user = response.data?.data?.user
-      ?? response.data?.user
-      ?? response.data?.data
-
-    if (user?.name) {
-      cachedUserName = user.name
-      currentUserName.value = user.name
+    if (user) {
+      currentUser.value = user
+      currentUserName.value = user.name || 'Pengguna Arusly'
     }
   } catch {
     // Nama default tetap dipakai jika data profil tidak tersedia.
@@ -1212,7 +1196,7 @@ async function loadTrends() {
     hasTrendsError.value = true
     isTrendsLoading.value = false
 
-    if (error.response?.status === 401) cachedUserName = null
+    if (error.response?.status === 401) currentUser.value = null
 
     // Detail response server hanya dicetak saat development.
     if (import.meta.env.DEV) {
@@ -1279,7 +1263,7 @@ async function loadCategories() {
     hasCategoriesError.value = true
 
     if (error.response?.status === 401) {
-      cachedUserName = null
+      currentUser.value = null
     }
 
     showToast(
@@ -1329,7 +1313,7 @@ async function loadAnalysis() {
     hasLoadError.value = true
 
     if (error.response?.status === 401) {
-      cachedUserName = null
+      currentUser.value = null
     } else {
       showToast(safeErrorMessage(error, 'Data analisis belum berhasil dimuat.'))
     }
@@ -1483,22 +1467,20 @@ onBeforeUnmount(() => {
         </label>
 
         <div class="topbar-actions">
-          <button
-            type="button"
-            class="notification-button"
-            aria-label="Notifikasi"
-            @click="showToast('Belum ada notifikasi baru.')"
-          >
-            <Bell :size="17" />
-          </button>
+          <NotificationBell :icon-size="17" />
 
           <button
             type="button"
             class="profile-button"
-            @click="showToast('Pengaturan profil akan tersedia di halaman Profile.')"
+            @click="router.push({ name: 'profile' })"
           >
-            <span class="avatar">{{ userInitials }}</span>
-            <span class="profile-name">{{ currentUserName }}</span>
+            <UserAvatar
+            class="avatar"
+            :initials="userInitials"
+            :user="currentUser"
+            alt="Foto profil pengguna"
+          />
+          <span class="profile-name">{{ currentUserName }}</span>
           </button>
         </div>
       </header>
@@ -1585,112 +1567,130 @@ onBeforeUnmount(() => {
           <button type="button" @click="loadAnalysis">Coba lagi</button>
         </div>
 
-        <section v-else class="analysis-dashboard-grid">
-          <!-- Total Pengeluaran -->
-          <article class="analysis-summary-card">
-            <div class="analysis-card-top">
-              <span>Total Pengeluaran</span>
+<section v-else class="analysis-dashboard-grid">
 
-              <div class="analysis-card-icon tone-rose">
-                <ArrowUp :size="18" />
-              </div>
-            </div>
+  <!-- KOLOM KIRI -->
+  <div class="analysis-dashboard-column">
 
-            <h3>{{ formatRupiah(totalExpense.amount) }}</h3>
+    <!-- Total Pengeluaran -->
+    <article class="analysis-summary-card">
+      <div class="analysis-card-top">
+        <span>Total Pengeluaran</span>
 
-            <div class="analysis-comparison">
-              <template v-if="totalExpense.change_percent !== null">
-                <span
-                  class="comparison-value"
-                  :class="{
-                    'comparison-up': totalExpense.trend === 'increased',
-                    'comparison-down': totalExpense.trend === 'decreased',
-                  }"
-                >
-                  {{ expenseArrow }}
-                  {{ formatPercentage(Math.abs(Number(totalExpense.change_percent))) }}%
-                </span>
-                <span>dari bulan sebelumnya</span>
-              </template>
+        <div class="analysis-card-icon tone-rose">
+          <ArrowUp :size="18" />
+        </div>
+      </div>
 
-              <span v-else>Belum ada data pembanding</span>
-            </div>
-          </article>
+      <h3>{{ formatRupiah(totalExpense.amount) }}</h3>
 
-          <!-- Distribusi Pengeluaran -->
-          <article class="analysis-panel category-panel">
-            <div class="analysis-panel-heading">
-              <h3>Distribusi Pengeluaran</h3>
-              <p>Persentase pengeluaran berdasarkan kategori</p>
-            </div>
+      <div class="analysis-comparison">
+        <template v-if="totalExpense.change_percent !== null">
+          <span
+            class="comparison-value"
+            :class="{
+              'comparison-up': totalExpense.trend === 'increased',
+              'comparison-down': totalExpense.trend === 'decreased',
+            }"
+          >
+            {{ expenseArrow }}
+            {{ formatPercentage(Math.abs(Number(totalExpense.change_percent))) }}%
+          </span>
 
-            <div
-              v-if="expenseCategories.length"
-              class="category-chart-layout"
-            >
-              <div class="category-chart-container">
-                <canvas ref="expenseCanvas"></canvas>
-              </div>
+          <span>dari bulan sebelumnya</span>
+        </template>
 
-              <div class="category-legend">
-                <div
-                  v-for="(category, index) in expenseCategories"
-                  :key="category.category_id ?? category.name"
-                  class="category-legend-item"
-                >
-                  <span
-                    class="legend-dot"
-                    :style="{ backgroundColor: categoryColors[index % categoryColors.length] }"
-                  ></span>
+        <span v-else>Belum ada data pembanding</span>
+      </div>
+    </article>
 
-                  <span class="legend-name">{{ category.name }}</span>
+    <!-- Perbandingan Bulanan -->
+    <article class="analysis-panel monthly-panel">
+      <div class="analysis-panel-heading">
+        <h3>Perbandingan Pemasukan &amp; Pengeluaran</h3>
+        <p>Perbandingan aktivitas keuangan bulanan</p>
+      </div>
 
-                  <strong>{{ formatPercentage(category.percentage) }}%</strong>
-                </div>
-              </div>
-            </div>
+      <div
+        v-if="monthlyComparison.length"
+        class="monthly-chart-container"
+      >
+        <canvas ref="monthlyCanvas"></canvas>
+      </div>
 
-            <div v-else class="empty-chart">
-              Belum ada pengeluaran pada periode ini.
-            </div>
-          </article>
+      <div v-else class="empty-chart">
+        Belum ada data perbandingan bulanan.
+      </div>
 
-          <!-- Perbandingan Bulanan -->
-          <article class="analysis-panel monthly-panel">
-            <div class="analysis-panel-heading">
-              <h3>Perbandingan Pemasukan &amp; Pengeluaran</h3>
-              <p>Perbandingan aktivitas keuangan bulanan</p>
-            </div>
+      <div class="chart-legend">
+        <span><i class="legend-dot income-dot"></i>Pemasukan</span>
+        <span><i class="legend-dot expense-dot"></i>Pengeluaran</span>
+      </div>
+    </article>
 
-            <div
-              v-if="monthlyComparison.length"
-              class="monthly-chart-container"
-            >
-              <canvas ref="monthlyCanvas"></canvas>
-            </div>
+  </div>
 
-            <div v-else class="empty-chart">
-              Belum ada data perbandingan bulanan.
-            </div>
+  <!-- KOLOM KANAN -->
+  <div class="analysis-dashboard-column">
 
-            <div class="chart-legend">
-              <span><i class="legend-dot income-dot"></i>Pemasukan</span>
-              <span><i class="legend-dot expense-dot"></i>Pengeluaran</span>
-            </div>
-          </article>
+    <!-- Distribusi Pengeluaran -->
+    <article class="analysis-panel category-panel">
+      <div class="analysis-panel-heading">
+        <h3>Distribusi Pengeluaran</h3>
+        <p>Persentase pengeluaran berdasarkan kategori</p>
+      </div>
 
-          <!-- Insight -->
-          <article class="analysis-insight">
-            <div class="insight-icon">
-              <Lightbulb :size="21" />
-            </div>
+      <div
+        v-if="expenseCategories.length"
+        class="category-chart-layout"
+      >
+        <div class="category-chart-container">
+          <canvas ref="expenseCanvas"></canvas>
+        </div>
 
-            <div>
-              <h3>Insight Keuangan</h3>
-              <p>{{ insightMessage }}</p>
-            </div>
-          </article>
-        </section>
+        <div class="category-legend">
+          <div
+            v-for="(category, index) in expenseCategories"
+            :key="category.category_id ?? category.name"
+            class="category-legend-item"
+          >
+            <span
+              class="legend-dot"
+              :style="{
+                backgroundColor:
+                  categoryColors[index % categoryColors.length]
+              }"
+            ></span>
+
+            <span class="legend-name">{{ category.name }}</span>
+
+            <strong>
+              {{ formatPercentage(category.percentage) }}%
+            </strong>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="empty-chart">
+        Belum ada pengeluaran pada periode ini.
+      </div>
+    </article>
+
+    <!-- Insight -->
+    <article class="analysis-insight">
+      <div class="insight-icon">
+        <Lightbulb :size="21" />
+      </div>
+
+      <div>
+        <h3>Insight Keuangan</h3>
+        <p>{{ insightMessage }}</p>
+      </div>
+    </article>
+
+  </div>
+</section>
+
       </template>
 
       <!-- Konten Tren -->
@@ -2276,7 +2276,15 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: 18px;
-  align-items: stretch;
+  align-items: start;
+}
+
+.analysis-dashboard-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
 }
 
 .analysis-summary-card {

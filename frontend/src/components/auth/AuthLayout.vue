@@ -6,7 +6,7 @@ defineProps({
   activeTab: {
     type: String,
     required: true,
-    validator: (value) => value === 'login' || value === 'register',
+    validator: (value) => ['login', 'register', 'forgot', 'reset'].includes(value),
   },
 })
 </script>
@@ -43,7 +43,11 @@ defineProps({
 
     <section
       class="auth-card"
-      :aria-label="activeTab === 'login' ? 'Login Arusly' : 'Daftar Arusly'"
+      :aria-label="activeTab === 'login'
+        ? 'Login Arusly'
+        : activeTab === 'register'
+          ? 'Daftar Arusly'
+          : 'Pemulihan Password Arusly'"
     >
       <div class="card-scale">
         <div class="card-content">
@@ -385,6 +389,74 @@ body,
   opacity: 0.5;
 }
 
+/* Shared by the Forgot Password and Reset Password pages. */
+
+.auth-page .auth-form {
+  display: grid;
+  gap: 0.9rem;
+  margin-top: 1.625rem;
+}
+
+.auth-page .auth-form-heading {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.auth-page .auth-form-heading h1 {
+  margin: 0;
+  color: #0d2220;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.auth-page .auth-form-heading p {
+  margin: 0;
+  color: #64748b;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+
+.auth-page .auth-field-error,
+.auth-page .auth-form-alert,
+.auth-page .auth-form-info {
+  margin: 0;
+  font-size: 0.5875rem;
+  line-height: 1.35;
+}
+
+.auth-page .auth-field-error,
+.auth-page .auth-form-alert {
+  color: #c34e58;
+}
+
+.auth-page .auth-form-info {
+  color: #267f6d;
+}
+
+.auth-page .auth-form-alert,
+.auth-page .auth-form-info {
+  padding: 0.625rem;
+  border-radius: 0.375rem;
+  background: #fff4f3;
+}
+
+.auth-page .auth-form-info {
+  background: #eff8f4;
+}
+
+.auth-page .auth-back-link {
+  justify-self: center;
+  color: #26977f;
+  font-size: 0.75rem;
+  line-height: 1.2;
+  text-decoration: none;
+}
+
+.auth-page .auth-back-link:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 480px) {
   .auth-page {
     padding: 16px;
@@ -467,6 +539,29 @@ body,
     margin-top: 0.15rem;
     border-radius: 0.5rem;
     font-size: 0.9rem;
+  }
+
+  .auth-page .auth-form {
+    gap: 1.1rem;
+    margin-top: 1.35rem;
+  }
+
+  .auth-page .auth-form-heading h1 {
+    font-size: 1.25rem;
+  }
+
+  .auth-page .auth-form-heading p {
+    font-size: 0.8rem;
+  }
+
+  .auth-page .auth-field-error,
+  .auth-page .auth-form-alert,
+  .auth-page .auth-form-info {
+    font-size: 0.72rem;
+  }
+
+  .auth-page .auth-back-link {
+    font-size: 0.78rem;
   }
 }
 

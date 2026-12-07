@@ -149,6 +149,21 @@ class BudgetServiceTest extends TestCase
         ])));
     }
 
+    public function test_period_ending_on_existing_start_date_overlaps(): void
+    {
+        $user = $this->user('owner@example.com');
+
+        $this->service()->create($user, $this->payload([
+            'period_start' => '2026-12-01',
+            'period_end' => '2026-12-31',
+        ]));
+
+        $this->assertRejected(fn () => $this->service()->create($user, $this->payload([
+            'period_start' => '2026-11-01',
+            'period_end' => '2026-12-01',
+        ])));
+    }
+
     public function test_reversed_period_is_rejected(): void
     {
         $user = $this->user('owner@example.com');
@@ -263,6 +278,54 @@ class BudgetServiceTest extends TestCase
         $this->assertSame($intruder->id, $budget->user_id);
     }
 
+    public function test_category_budget_requires_category_id(): void
+    {
+        $user = $this->user('owner@example.com');
+
+        $this->assertRejected(fn () => $this->service()->create(
+            $user,
+            $this->payload([
+                'scope' => 'category',
+            ])
+        ));
+    }
+
+    public function test_invalid_budget_scope_is_rejected(): void
+    {
+        $user = $this->user('owner@example.com');
+
+        $this->assertRejected(fn () => $this->service()->create(
+            $user,
+            $this->payload([
+                'scope' => 'invalid',
+            ])
+        ));
+    }
+
+    public function test_amount_limit_above_maximum_is_rejected(): void
+    {
+        $user = $this->user('owner@example.com');
+
+        $this->assertRejected(fn () => $this->service()->create(
+            $user,
+            $this->payload([
+                'amount_limit' => 1000000000001,
+            ])
+        ));
+    }
+
+    public function test_zero_amount_limit_is_rejected(): void
+    {
+        $user = $this->user('owner@example.com');
+
+        $this->assertRejected(fn () => $this->service()->create(
+            $user,
+            $this->payload([
+                'amount_limit' => 0,
+            ])
+        ));
+    }
+
     private function service(): BudgetService
     {
         return app(BudgetService::class);
@@ -307,5 +370,33 @@ class BudgetServiceTest extends TestCase
         }
 
         $this->fail('Expected a validation error.');
+    }
+
+    public function test_update_rejects_another_users_category(): void
+    {
+        $owner = $this->user('owner@example.com');
+        $otherUser = $this->user('other@example.com');
+
+        $ownCategory = $this->category($owner, 'Food', 'expense');
+        $foreignCategory = $this->category($otherUser, 'Transport', 'expense');
+
+        $budget = $this->service()->create($owner, $this->payload([
+            'scope' => 'category',
+            'category_id' => $ownCategory->id,
+        ]));
+
+        $this->assertRejected(fn () => $this->service()->update(
+            $owner,
+            $budget,
+            $this->payload([
+                'scope' => 'category',
+                'category_id' => $foreignCategory->id,
+            ])
+        ));
+
+        $this->assertSame(
+            $ownCategory->id,
+            $budget->fresh()->category_id
+        );
     }
 }

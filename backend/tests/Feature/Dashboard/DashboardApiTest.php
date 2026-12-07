@@ -22,20 +22,20 @@ class DashboardApiTest extends TestCase
         ]);
     }
 
-   private function category(
-    User $user,
-    string $name,
-    string $type,
-    bool $active = true,
-    string $icon = 'utensils'
-): Category {
-    return $user->categories()->create([
-        'name' => $name,
-        'type' => $type,
-        'icon' => $icon,
-        'is_active' => $active,
-    ]);
-}
+    private function category(
+        User $user,
+        string $name,
+        string $type,
+        bool $active = true,
+        string $icon = 'utensils'
+    ): Category {
+        return $user->categories()->create([
+            'name' => $name,
+            'type' => $type,
+            'icon' => $icon,
+            'is_active' => $active,
+        ]);
+    }
 
     private function tx(
         User $user,
@@ -48,7 +48,7 @@ class DashboardApiTest extends TestCase
         $isSaving = $type === 'saving';
 
         return $user->transactions()->create(array_merge([
-            'category_id' => $isSaving ? null : $category->id,
+            'category_id' => $isSaving ? null : $category?->id,
             'savings_goal_id' => $isSaving ? ($extra['savings_goal_id'] ?? null) : null,
             'type' => $type,
             'saving_action' => $isSaving ? ($extra['saving_action'] ?? 'deposit') : null,
@@ -90,7 +90,9 @@ class DashboardApiTest extends TestCase
 
         $response->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private')
+            ->assertJsonPath('data.user.id', $user->id)
             ->assertJsonPath('data.user.name', $user->name)
+            ->assertJsonPath('data.user.has_profile_photo', $user->profile_photo_path !== null)
             ->assertJsonPath('data.balances.total_balance.amount', '0')
             ->assertJsonPath('data.balances.total_balance.previous_amount', '0')
             ->assertJsonPath('data.balances.total_balance.change_amount', '0')
@@ -318,83 +320,83 @@ class DashboardApiTest extends TestCase
             ->assertJsonPath('data.expense_breakdown.categories', []);
     }
 
-   public function test_recent_transactions_order_and_shape_cover_all_types(): void
-{
-    $this->freeze();
+    public function test_recent_transactions_order_and_shape_cover_all_types(): void
+    {
+        $this->freeze();
 
-    $user = $this->user();
-   $income = $this->category(
-    $user,
-    'Salary',
-    'income',
-    true,
-    'coffee'
-);
+        $user = $this->user();
+        $income = $this->category(
+            $user,
+            'Salary',
+            'income',
+            true,
+            'coffee'
+        );
 
-$expense = $this->category(
-    $user,
-    'Food',
-    'expense'
-);
+        $expense = $this->category(
+            $user,
+            'Food',
+            'expense'
+        );
 
-    $goal = $user->savingsGoals()->create([
-        'name' => 'Laptop',
-        'target_amount' => 6000000,
-        'status' => 'active',
-    ]);
+        $goal = $user->savingsGoals()->create([
+            'name' => 'Laptop',
+            'target_amount' => 6000000,
+            'status' => 'active',
+        ]);
 
-    $older = $this->tx(
-        $user,
-        'expense',
-        $expense,
-        28000,
-        '2026-11-22',
-        ['description' => 'Makan siang']
-    );
+        $older = $this->tx(
+            $user,
+            'expense',
+            $expense,
+            28000,
+            '2026-11-22',
+            ['description' => 'Makan siang']
+        );
 
-    $sameDayA = $this->tx(
-        $user,
-        'saving',
-        null,
-        500000,
-        '2026-11-23',
-        [
-            'savings_goal_id' => $goal->id,
-            'saving_action' => 'deposit',
-            'description' => 'Setoran',
-        ]
-    );
+        $sameDayA = $this->tx(
+            $user,
+            'saving',
+            null,
+            500000,
+            '2026-11-23',
+            [
+                'savings_goal_id' => $goal->id,
+                'saving_action' => 'deposit',
+                'description' => 'Setoran',
+            ]
+        );
 
-    $sameDayB = $this->tx(
-        $user,
-        'income',
-        $income,
-        750000,
-        '2026-11-23',
-        ['description' => 'Gaji']
-    );
+        $sameDayB = $this->tx(
+            $user,
+            'income',
+            $income,
+            750000,
+            '2026-11-23',
+            ['description' => 'Gaji']
+        );
 
-    $this->actingAs($user);
+        $this->actingAs($user);
 
-    $response = $this->getJson('/api/dashboard');
+        $response = $this->getJson('/api/dashboard');
 
-    $response->assertOk()
-        ->assertJsonCount(3, 'data.recent_transactions')
-        ->assertJsonPath('data.recent_transactions.0.id', $sameDayB->id)
-        ->assertJsonPath('data.recent_transactions.0.type', 'income')
-        ->assertJsonPath('data.recent_transactions.0.saving_action', null)
-        ->assertJsonPath('data.recent_transactions.0.amount', '750000')
-        ->assertJsonPath('data.recent_transactions.0.category.name', 'Salary')
-        ->assertJsonPath('data.recent_transactions.0.savings_goal', null)
-        ->assertJsonPath('data.recent_transactions.1.id', $sameDayA->id)
-        ->assertJsonPath('data.recent_transactions.1.type', 'saving')
-        ->assertJsonPath('data.recent_transactions.1.saving_action', 'deposit')
-        ->assertJsonPath('data.recent_transactions.1.category', null)
-        ->assertJsonPath('data.recent_transactions.1.savings_goal.name', 'Laptop')
-        ->assertJsonPath('data.recent_transactions.2.id', $older->id)
-        ->assertJsonPath('data.recent_transactions.0.category.icon', 'coffee')
-        ->assertJsonPath('data.recent_transactions.2.category.icon', 'utensils');
-}
+        $response->assertOk()
+            ->assertJsonCount(3, 'data.recent_transactions')
+            ->assertJsonPath('data.recent_transactions.0.id', $sameDayB->id)
+            ->assertJsonPath('data.recent_transactions.0.type', 'income')
+            ->assertJsonPath('data.recent_transactions.0.saving_action', null)
+            ->assertJsonPath('data.recent_transactions.0.amount', '750000')
+            ->assertJsonPath('data.recent_transactions.0.category.name', 'Salary')
+            ->assertJsonPath('data.recent_transactions.0.savings_goal', null)
+            ->assertJsonPath('data.recent_transactions.1.id', $sameDayA->id)
+            ->assertJsonPath('data.recent_transactions.1.type', 'saving')
+            ->assertJsonPath('data.recent_transactions.1.saving_action', 'deposit')
+            ->assertJsonPath('data.recent_transactions.1.category', null)
+            ->assertJsonPath('data.recent_transactions.1.savings_goal.name', 'Laptop')
+            ->assertJsonPath('data.recent_transactions.2.id', $older->id)
+            ->assertJsonPath('data.recent_transactions.0.category.icon', 'coffee')
+            ->assertJsonPath('data.recent_transactions.2.category.icon', 'utensils');
+    }
 
     public function test_recent_transactions_exclude_transactions_after_today(): void
     {
@@ -456,6 +458,7 @@ $expense = $this->category(
         ]);
         $chosen = $user->savingsGoals()->create([
             'name' => 'Laptop',
+            'icon' => 'laptop',
             'target_amount' => 6000000,
             'deadline' => '2027-03-01',
             'status' => 'active',
@@ -473,6 +476,7 @@ $expense = $this->category(
 
         $this->getJson('/api/dashboard')->assertOk()
             ->assertJsonPath('data.savings_goal.name', 'Laptop')
+            ->assertJsonPath('data.savings_goal.icon', 'laptop')
             ->assertJsonPath('data.savings_goal.target_amount', '6000000')
             ->assertJsonPath('data.savings_goal.accumulated_amount', '2500000')
             ->assertJsonPath('data.savings_goal.remaining_amount', '3500000')
@@ -496,7 +500,7 @@ $expense = $this->category(
             ->assertJsonPath('data.savings_goal', null);
     }
 
-    public function test_savings_goal_progress_is_not_capped_at_100(): void
+    public function test_savings_goal_progress_is_capped_at_100(): void
     {
         $this->freeze();
         $user = $this->user();
@@ -513,8 +517,9 @@ $expense = $this->category(
         $this->actingAs($user);
 
         $this->getJson('/api/dashboard')->assertOk()
+            ->assertJsonPath('data.savings_goal.accumulated_amount', '7000000')
             ->assertJsonPath('data.savings_goal.remaining_amount', '0')
-            ->assertJsonPath('data.savings_goal.progress_percentage', 116.67);
+            ->assertJsonPath('data.savings_goal.progress_percentage', 100);
     }
 
     public function test_overdue_active_goal_still_selected(): void
@@ -546,7 +551,9 @@ $expense = $this->category(
         $user = $this->user();
         $fun = $this->category($user, 'Hiburan', 'expense');
         $food = $this->category($user, 'Food', 'expense');
+        $salary = $this->category($user, 'Salary', 'income');
 
+        $this->tx($user, 'income', $salary, 1000000, '2026-11-23');
         $this->tx($user, 'expense', $fun, 200000, '2026-11-16');
         $this->tx($user, 'expense', $food, 100000, '2026-11-16');
         $this->tx($user, 'expense', $fun, 260000, '2026-11-23');
@@ -568,17 +575,20 @@ $expense = $this->category(
             ->assertJsonPath('data.insight.comparison_period.end_date', '2026-11-16');
     }
 
-    public function test_insight_is_null_without_increase_or_baseline(): void
+    public function test_insight_does_not_fake_expense_comparison_without_baseline(): void
     {
         $this->freeze();
         $user = $this->user();
         $food = $this->category($user, 'Food', 'expense');
+        $salary = $this->category($user, 'Salary', 'income');
+        $this->tx($user, 'income', $salary, 500000, '2026-11-23');
         $this->tx($user, 'expense', $food, 100000, '2026-11-23');
 
         $this->actingAs($user);
 
         $this->getJson('/api/dashboard')->assertOk()
-            ->assertJsonPath('data.insight', null);
+            ->assertJsonPath('data.insight.type', 'cash_flow_positive')
+            ->assertJsonMissingPath('data.insight.change_percent');
     }
 
     public function test_insight_message_trims_trailing_percent_decimals(): void
@@ -586,6 +596,8 @@ $expense = $this->category(
         $this->freeze();
         $user = $this->user();
         $food = $this->category($user, 'Food', 'expense');
+        $salary = $this->category($user, 'Salary', 'income');
+        $this->tx($user, 'income', $salary, 1000000, '2026-11-23');
         $this->tx($user, 'expense', $food, 200000, '2026-11-16');
         $this->tx($user, 'expense', $food, 241000, '2026-11-23');
 
@@ -601,6 +613,8 @@ $expense = $this->category(
         $this->freeze('2026-11-26 10:00');
         $user = $this->user();
         $food = $this->category($user, 'Food', 'expense');
+        $salary = $this->category($user, 'Salary', 'income');
+        $this->tx($user, 'income', $salary, 1000000, '2026-11-26');
         $this->tx($user, 'expense', $food, 100000, '2026-11-17');
         $this->tx($user, 'expense', $food, 150000, '2026-11-26');
 
@@ -641,7 +655,7 @@ $expense = $this->category(
             ->assertJsonPath('data.expense_breakdown.categories', [])
             ->assertJsonPath('data.recent_transactions', [])
             ->assertJsonPath('data.savings_goal', null)
-            ->assertJsonPath('data.insight', null);
+            ->assertJsonPath('data.insight.type', 'no_transactions');
         $this->assertStringNotContainsString('Owner', $response->getContent());
     }
 
@@ -671,5 +685,89 @@ $expense = $this->category(
         $this->getJson('/api/dashboard')->assertOk()
             ->assertJsonPath('data.balances.total_balance.amount', '0')
             ->assertJsonPath('data.balances.total_balance.previous_amount', '0');
+    }
+
+    public function test_expense_breakdown_includes_uncategorized_expenses(): void
+    {
+        $this->freeze();
+
+        $user = $this->user();
+
+        $food = $this->category($user, 'Food', 'expense');
+        $transport = $this->category($user, 'Transport', 'expense');
+
+        $this->tx($user, 'expense', $food, 400000, '2026-11-05');
+        $this->tx($user, 'expense', $transport, 300000, '2026-11-10');
+        $this->tx($user, 'expense', null, 300000, '2026-11-15');
+
+        $this->actingAs($user);
+
+        $response = $this->getJson('/api/dashboard');
+
+        $response->assertOk()
+            ->assertJsonPath(
+                'data.monthly_summary.expense.amount',
+                '1000000'
+            )
+            ->assertJsonPath(
+                'data.expense_breakdown.total_amount',
+                '1000000'
+            )
+            ->assertJsonFragment([
+                'category_id' => null,
+                'name' => 'Tanpa Kategori',
+                'amount' => '300000',
+                'percentage' => 30,
+            ]);
+
+        $categories = $response->json(
+            'data.expense_breakdown.categories'
+        );
+
+        $this->assertEquals(
+            100,
+            round(array_sum(array_column($categories, 'percentage')), 2)
+        );
+    }
+
+    public function test_insight_includes_uncategorized_expense_in_weekly_comparison(): void
+    {
+        $this->freeze();
+
+        $user = $this->user();
+        $food = $this->category($user, 'Food', 'expense');
+        $salary = $this->category($user, 'Salary', 'income');
+        $this->tx($user, 'income', $salary, 1000000, '2026-11-23');
+
+        $this->tx($user, 'expense', null, 200000, '2026-11-16');
+        $this->tx($user, 'expense', null, 350000, '2026-11-23');
+
+        $this->tx($user, 'expense', $food, 100000, '2026-11-16');
+        $this->tx($user, 'expense', $food, 120000, '2026-11-23');
+
+        $this->actingAs($user);
+
+        $this->getJson('/api/dashboard')
+            ->assertOk()
+            ->assertJsonPath(
+                'data.insight.category.id',
+                null
+            )
+            ->assertJsonPath(
+                'data.insight.category.name',
+                'Tanpa Kategori'
+            )
+            ->assertJsonPath(
+                'data.insight.current_amount',
+                '350000'
+            )
+            ->assertJsonPath(
+                'data.insight.previous_amount',
+                '200000'
+            )
+            ->assertJsonPath(
+                'data.insight.change_amount',
+                '150000'
+            );
     }
 }

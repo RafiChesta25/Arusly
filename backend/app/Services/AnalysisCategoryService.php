@@ -81,7 +81,7 @@ class AnalysisCategoryService
             $to
         );
 
-            $budgetBreakdown = $this->buildBudgetBreakdown(
+        $budgetBreakdown = $this->buildBudgetBreakdown(
             $expenseCategories,
             $budgetRows,
             $hasCategoryBudgets,
@@ -138,7 +138,7 @@ class AnalysisCategoryService
         CarbonImmutable $to
     ) {
         return DB::table('transactions')
-            ->join('categories', function ($join) {
+            ->leftJoin('categories', function ($join) {
                 $join->on(
                     'categories.id',
                     '=',
@@ -168,14 +168,15 @@ class AnalysisCategoryService
                 'categories.is_active'
             )
             ->selectRaw(<<<'SQL'
-                categories.id AS category_id,
-                categories.name AS name,
-                categories.icon AS icon,
-                categories.is_active AS is_active,
-                SUM(CAST(transactions.amount AS DECIMAL(20, 0))) AS amount,
-                COUNT(transactions.id) AS transaction_count
-                SQL)
+            categories.id AS category_id,
+            COALESCE(categories.name, 'Tanpa Kategori') AS name,
+            categories.icon AS icon,
+            categories.is_active AS is_active,
+            SUM(CAST(transactions.amount AS DECIMAL(20, 0))) AS amount,
+            COUNT(transactions.id) AS transaction_count
+            SQL)
             ->orderByDesc('amount')
+            ->orderBy('categories.id')
             ->get();
     }
 
@@ -188,10 +189,14 @@ class AnalysisCategoryService
             $amount = (int) $row->amount;
 
             return [
-                'category_id' => (int) $row->category_id,
+                'category_id' => $row->category_id === null
+                    ? null
+                    : (int) $row->category_id,
                 'name' => $row->name,
                 'icon' => $row->icon,
-                'is_active' => (bool) $row->is_active,
+                'is_active' => $row->is_active === null
+                    ? null
+                    : (bool) $row->is_active,
                 'amount' => (string) $amount,
                 'transaction_count' => (int) $row->transaction_count,
                 'percentage' => round(
@@ -271,8 +276,8 @@ class AnalysisCategoryService
             )
             ->where(
                 'b.period_end',
-                '<=',
-                $to->toDateString()
+                '<',
+                $to->addDay()->toDateString()
             )
             ->groupBy(
                 'b.id',
@@ -337,14 +342,20 @@ class AnalysisCategoryService
                 (int) $budget->spent_amount;
 
             $budgetsByCategory[$id]['periods'][] = [
-                'start_date' => $budget->period_start,
-                'end_date' => $budget->period_end,
+                'start_date' => substr((string) $budget->period_start, 0, 10),
+                'end_date' => substr((string) $budget->period_end, 0, 10),
             ];
         }
 
         $expensesByCategory = [];
 
         foreach ($expenseCategories as $expense) {
+            // Transaksi tanpa kategori tetap masuk ke expense breakdown,
+            // tetapi tidak bisa dipetakan ke anggaran kategori.
+            if ($expense['category_id'] === null) {
+                continue;
+            }
+
             $expensesByCategory[$expense['category_id']] = $expense;
         }
 
@@ -478,8 +489,7 @@ class AnalysisCategoryService
     {
         $eligible = array_values(array_filter(
             $categories,
-            fn ($category) =>
-                $category['budget_status'] === 'available'
+            fn ($category) => $category['budget_status'] === 'available'
                 && $category['usage_percentage'] !== null
                 && $category['usage_percentage'] <= 100
         ));

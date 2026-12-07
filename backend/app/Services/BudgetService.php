@@ -11,6 +11,10 @@ use Illuminate\Validation\ValidationException;
 
 class BudgetService
 {
+    public function __construct(
+        private readonly NotificationService $notifications
+    ) {}
+
     public function create(User $user, array $data): Budget
     {
         return $this->save($user, null, $data);
@@ -24,12 +28,47 @@ class BudgetService
     private function save(User $user, ?Budget $budget, array $data): Budget
     {
         $data = Validator::make($data, [
-            'scope' => ['required', 'in:overall,category'],
-            'category_id' => ['nullable', 'integer'],
-            'name' => ['required', 'string', 'max:100'],
-            'amount_limit' => ['required', 'integer', 'min:1'],
-            'period_start' => ['required', 'date_format:Y-m-d'],
-            'period_end' => ['required', 'date_format:Y-m-d', 'after_or_equal:period_start'],
+            'scope' => [
+                'required',
+                'in:overall,category',
+            ],
+
+            'category_id' => [
+                'nullable',
+                'required_if:scope,category',
+                'integer',
+                'min:1',
+            ],
+
+            'name' => [
+                'required',
+                'string',
+                'max:100',
+            ],
+
+            'amount_limit' => [
+                'required',
+                'integer',
+                'min:1',
+                'max:1000000000000',
+            ],
+
+            'period_start' => [
+                'required',
+                'date_format:Y-m-d',
+            ],
+
+            'period_end' => [
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:period_start',
+            ],
+
+            'notes' => [
+                'nullable',
+                'string',
+                'max:1000',
+            ],
         ])->validate();
 
         $categoryId = $data['scope'] === 'category' ? ($data['category_id'] ?? null) : null;
@@ -76,8 +115,9 @@ class BudgetService
             $overlap = Budget::query()
                 ->where('user_id', $user->id)
                 ->where('scope', $data['scope'])
-                ->where('period_start', '<=', $data['period_end'])
-                ->where('period_end', '>=', $data['period_start']);
+                ->whereDate('period_start', '<=', $data['period_end'])
+                ->whereDate('period_end', '>=', $data['period_start'])
+                ->whereNull('deleted_at');
 
             if ($data['scope'] === 'category') {
                 $overlap->where('category_id', $categoryId);
@@ -100,15 +140,24 @@ class BudgetService
                 'amount_limit' => $data['amount_limit'],
                 'period_start' => $data['period_start'],
                 'period_end' => $data['period_end'],
+                'notes' => $data['notes'] ?? null,
             ];
 
             if ($budget) {
                 $budget->update($payload);
-
-                return $budget;
+                $saved = $budget;
+            } else {
+                $saved = $user->budgets()->create($payload);
             }
 
-            return $user->budgets()->create($payload);
+            // Existing expenses may already sit above the threshold when a
+            // budget is created or its limit is lowered.
+            $this->notifications->syncBudgetThresholds(
+                $user,
+                [$saved->period_start->toDateString()]
+            );
+
+            return $saved;
         });
     }
 }

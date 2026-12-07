@@ -1,0 +1,21 @@
+.sg-shell, .sg-shell *, .sg-shell *::before, .sg-shell *::after { box-sizing: border-box; }
+.sg-shell { --green: #0f7b68; --soft: #e6f5ef; --line: #e8eeec; --muted: #7b8794; width: 100%; min-height: 100vh; display: flex; background: #f5f9f8; color: #17252f; font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.sg-shell button { font-family: inherit; cursor: pointer; }
+.sg-shell button:disabled { cursor: not-allowed; opacity: .5; }
+.sg-shell h1, .sg-shell h2, .sg-shell h3, .sg-shell p, .sg-shell ul { margin: 0; }
+.sg-grow { flex: 1; min-width: 0; }
+.sg-track { height: 5px; overflow: hidden; border-radius: 5px; background: #d7e9e2; }
+.sg-track span { display: block; height: 100%; border-radius: inherit; background: var(--green); }
+.savings-modal h2 { font-size: 17px; }
+.savings-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.savings-primary-button, .savings-secondary-button { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; padding: 0 15px; border: 1px solid transparent; border-radius: 9px; font-size: 12px; font-weight: 700; }
+.savings-primary-button { background: var(--green); color: #fff; }
+.savings-secondary-button { border-color: var(--line); background: #fff; }
+.savings-danger-button { background: #d14a5b; }
+.savings-spin { animation: savings-spin .9s linear infinite; }
+@keyframes savings-spin { to { transform: rotate(360deg); } }
+
+/* Dialog konfirmasi */
+.sg-shell .savings-modal.savings-confirm-modal { max-width: 390px; text-align: center; }
+.savings-confirm-modal p { margin: 10px 0 14px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.savings-confirm-modal .savings-modal-actions { justify-content: center; }

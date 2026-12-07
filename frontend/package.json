@@ -9,10 +9,16 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@iconify-vue/energy-icons": "gitlab:iconify-icons/vue#energy-icons",
+    "@iconify-vue/hugeicons": "gitlab:iconify-icons/vue#hugeicons",
+    "@iconify-vue/iconoven": "gitlab:iconify-icons/vue#iconoven",
     "@zxcvbn-ts/core": "^4.3.0",
     "@zxcvbn-ts/language-common": "^4.2.0",
     "axios": "^1.21.1",
     "chart.js": "^4.4.7",
+    "exceljs-community": "5.2.3",
+    "jspdf": "4.2.1",
+    "jspdf-autotable": "5.0.9",
     "lucide-vue-next": "^0.468.0",
     "vue": "^3.5.13",
     "vue-router": "^5.5.1"

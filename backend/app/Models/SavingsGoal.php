@@ -9,21 +9,32 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
     'name',
+    'icon',
     'target_amount',
+    'start_date',
+    'duration_months',
     'deadline',
+    'description',
     'status',
 ])]
 class SavingsGoal extends Model
 {
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
+    /** Ikon yang boleh dipilih pengguna. Harus sama dengan savingsIcons.js. */
+    public const ICONS = [
+        'wallet',
+        'plane',
+        'home',
+        'education',
+        'smartphone',
+        'laptop',
+    ];
+
     protected function casts(): array
     {
         return [
             'target_amount' => 'integer',
+            'start_date' => 'date',
+            'duration_months' => 'integer',
             'deadline' => 'date',
         ];
     }

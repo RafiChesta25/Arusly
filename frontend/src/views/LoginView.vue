@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import { Mail, LockKeyhole, Eye, EyeOff, ArrowRight } from 'lucide-vue-next'
 import AuthLayout from '../components/auth/AuthLayout.vue'
 import api, { initializeCsrf } from '../api/http'
@@ -15,13 +15,11 @@ const isSubmitting = ref(false)
 const errorMessage = ref('')
 const identifierError = ref('')
 const passwordError = ref('')
-const forgotPasswordNotice = ref(false)
 
 function clearErrors() {
   errorMessage.value = ''
   identifierError.value = ''
   passwordError.value = ''
-  forgotPasswordNotice.value = false
 }
 
 function validateForm() {
@@ -91,10 +89,6 @@ async function handleLogin() {
   }
 }
 
-function showForgotPasswordNotice() {
-  errorMessage.value = ''
-  forgotPasswordNotice.value = true
-}
 </script>
 
 <template>
@@ -163,15 +157,12 @@ function showForgotPasswordNotice() {
           <span class="custom-checkbox" aria-hidden="true"></span>
           <span>Ingat saya</span>
         </label>
-        <button class="forgot-button" type="button" @click="showForgotPasswordNotice">
+        <RouterLink class="forgot-button" to="/forgot-password">
           Lupa Password?
-        </button>
+        </RouterLink>
       </div>
 
       <p v-if="errorMessage" class="form-alert" role="alert">{{ errorMessage }}</p>
-      <p v-if="forgotPasswordNotice" class="form-info" role="status">
-        Fitur pemulihan password sedang disiapkan.
-      </p>
 
       <button
         class="submit-button"
@@ -245,6 +236,7 @@ function showForgotPasswordNotice() {
   font: inherit;
   font-size: 0.75rem;
   line-height: 1;
+  text-decoration: none;
   cursor: pointer;
 }
 
